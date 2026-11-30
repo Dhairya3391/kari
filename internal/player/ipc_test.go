@@ -32,21 +32,20 @@ func TestPlaybackStats_LoadedState(t *testing.T) {
 
 func TestMediaLoaded(t *testing.T) {
 	tests := []struct {
-		name   string
-		posErr error
-		durErr error
-		dur    float64
-		want   bool
+		name string
+		pos  float64
+		dur  float64
+		want bool
 	}{
-		{"time-pos available", nil, errors.New("unavailable"), 0, true},
-		{"duration available", errors.New("unavailable"), nil, 100, true},
-		{"duration zero", errors.New("unavailable"), nil, 0, false},
-		{"both unavailable", errors.New("unavailable"), errors.New("unavailable"), 0, false},
+		{"time-pos at zero", 0, 0, false},
+		{"time-pos advancing", 1, 0, true},
+		{"duration available", 0, 100, true},
+		{"both zero", 0, 0, false},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mediaLoaded(tc.posErr, tc.durErr, tc.dur); got != tc.want {
+			if got := mediaLoaded(tc.pos, tc.dur); got != tc.want {
 				t.Fatalf("mediaLoaded() = %v, want %v", got, tc.want)
 			}
 		})

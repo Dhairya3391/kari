@@ -132,11 +132,11 @@ func isHTTPURL(rawURL string) bool {
 	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
 }
 
-// mediaLoaded reports whether IPC property reads prove media is loaded.
-// idle-active is deliberately excluded: mpv reports it false as soon as it
-// is launched with a file, even when opening that file fails.
-func mediaLoaded(posErr, durErr error, dur float64) bool {
-	return posErr == nil || (durErr == nil && dur > 0)
+// mediaLoaded reports whether IPC properties prove media is advancing. A
+// readable time-pos alone is not evidence: a still image reports position 0
+// with no error, which would otherwise be mistaken for playing media.
+func mediaLoaded(pos, dur float64) bool {
+	return pos > 0 || dur > 0
 }
 
 // trustedWithoutIPC reports whether a launch with no IPC evidence can still
@@ -146,9 +146,11 @@ func mediaLoaded(posErr, durErr error, dur float64) bool {
 // only after it actually begins playing the file.
 func trustedWithoutIPC(marked bool, rawURL string, exitCode int) bool {
 	if marked {
-		// A live IPC socket is not evidence: mpv answers pause/idle-active
-		// before it loads media, so those replies must not hide the marker.
-		return true
+		// mpv prints the marker before decoding the first frame, so a stream
+		// that fails immediately (e.g. an image served in place of HLS) still
+		// produces it. Only a clean exit makes the marker proof of playback;
+		// IPC properties are handled by the caller's evidence instead.
+		return exitCode == 0
 	}
 	if !isHTTPURL(rawURL) {
 		// Local files that fail to open exit nonzero.
@@ -601,7 +603,7 @@ func ipcPoller(
 			return false
 		}
 
-		loaded := mediaLoaded(posErr, durErr, durF)
+		loaded := mediaLoaded(posF, durF)
 		failed := posErr != nil && durErr != nil && idleErr != nil
 
 		if loaded || posF > 0 || durF > 0 {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,6 +211,9 @@ https://cdn.example.com/%s/%dp/index.m3u8
 		}
 		if source.Type != provider.SourceTypeHLS {
 			t.Errorf("%s Type = %q, want hls", key, source.Type)
+		}
+		if !slices.Contains(source.ExtraArgs, "--demuxer-lavf-format=hls") {
+			t.Errorf("%s ExtraArgs = %v, want forced HLS demuxer", key, source.ExtraArgs)
 		}
 		wantHeight := map[string]int{"4K (2160p)": 2160, "1080p": 1080, "720p": 720}
 		if h, ok := wantHeight[source.Quality]; ok && source.Height != h {

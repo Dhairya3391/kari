@@ -588,10 +588,10 @@ func TestTrustedWithoutIPC(t *testing.T) {
 	}{
 		{"network, no evidence", false, "https://cdn.example.com/v.m3u8", 0, false},
 		{"local file clean exit", false, "/tmp/movie.mp4", 0, true},
-		{"local file signal quit with marker", true, "/tmp/movie.mp4", 4, true},
+		{"local file interrupted with marker", true, "/tmp/movie.mp4", 4, false},
 		{"local file failed to open", false, "/tmp/movie.mp4", 2, false},
 		{"network playback marker", true, "https://cdn.example.com/v.m3u8", 0, true},
-		{"network marker overrides failed exit code", true, "https://cdn.example.com/v.m3u8", 4, true},
+		{"network marker with failed exit code", true, "https://cdn.example.com/v.m3u8", 4, false},
 		{"network clean exit without marker", false, "https://cdn.example.com/v.m3u8", 0, false},
 		{"network failed open without marker", false, "https://cdn.example.com/v.m3u8", 2, false},
 	}

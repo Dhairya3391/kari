@@ -441,7 +441,7 @@ func sourceTypeFor(raw string) string {
 }
 
 func (c *Client) newMediaSource(target, quality, sourceType string, bitrate int, backend string, subtitles []provider.SubtitleOption) provider.MediaSource {
-	return provider.MediaSource{
+	src := provider.MediaSource{
 		URL:       target,
 		Quality:   quality,
 		Backend:   backend,
@@ -451,6 +451,13 @@ func (c *Client) newMediaSource(target, quality, sourceType string, bitrate int,
 		Subtitles: subtitles,
 		Bitrate:   bitrate,
 	}
+	// Some lanes serve HLS manifests and segments with image suffixes and
+	// image MIME types. mpv sniffs those as stills and never opens the HLS
+	// demuxer, so pin the demuxer for every Cinejoy HLS row.
+	if sourceType == provider.SourceTypeHLS {
+		src.ExtraArgs = []string{"--demuxer-lavf-format=hls"}
+	}
+	return src
 }
 
 // subtitleOptions converts a stream's caption list, normalizing language tags
