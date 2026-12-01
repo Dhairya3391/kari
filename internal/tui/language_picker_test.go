@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -167,6 +168,33 @@ func TestPreviewHardSubsDoNotClaimPreferenceLanguage(t *testing.T) {
 	data := m.collectPreviewData(100, 24, lipgloss.AdaptiveColor{})
 	if data.SubtitlesText != "hard subs" || data.SubtitleType != "" {
 		t.Fatalf("subtitle display = %q / %q, want 'hard subs' with no language claim", data.SubtitlesText, data.SubtitleType)
+	}
+}
+
+func TestCheckedAudioLanguagesFollowsPickerOrder(t *testing.T) {
+	langs := []provider.AudioLanguage{
+		{Code: "en", Display: "English"},
+		{Code: "hi", Display: "Hindi"},
+		{Code: "ja", Display: "Japanese"},
+		{Code: "gu", Display: "Gujarati"},
+		{Code: "ta", Display: "Tamil"},
+	}
+
+	// English is checked but absent from Enabled; the user toggled the others
+	// on earlier. Playback must still put English first because the picker
+	// shows it as checked.
+	pref := filter.NewLanguagePreference([]string{"gu", "hi", "ja"}, []string{"ta"})
+	want := []string{"en", "hi", "ja", "gu"}
+	if got := checkedAudioLanguages(langs, pref); !slices.Equal(got, want) {
+		t.Errorf("checkedAudioLanguages = %v, want %v", got, want)
+	}
+
+	// Unchecking English removes it from the list entirely; an available-only
+	// fallback still happens in the player when no checked code matches.
+	pref = filter.NewLanguagePreference(nil, []string{"en", "ta"})
+	want = []string{"hi", "ja", "gu"}
+	if got := checkedAudioLanguages(langs, pref); !slices.Equal(got, want) {
+		t.Errorf("checkedAudioLanguages with English off = %v, want %v", got, want)
 	}
 }
 

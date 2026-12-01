@@ -281,12 +281,13 @@ func (m *modelImpl) playCmdWithStartTime(opID int, startTime float64) tea.Cmd {
 	resolved.StartTime = startTime
 	resolved.SubtitleLanguage = m.subtitleLanguage
 	audioPref := m.modePreferences(m.appMode).Audio
-	resolved.AudioLanguages = audioPref.Enabled
+	checked := checkedAudioLanguages(m.availableLanguages(), audioPref)
+	resolved.AudioLanguages = checked
 	resolved.DisabledAudioLanguages = disabledAudioCodes(audioPref)
 	// Every advertised rendition stays attached so the user can switch tracks
 	// in the player; the preference only decides which one starts playing.
 	for i := range sources {
-		if code := preferredAudioFor(sources[i], audioPref.Enabled); code != "" {
+		if code := preferredAudioFor(sources[i], checked); code != "" {
 			sources[i].PreferredAudio = code
 		}
 	}
@@ -318,6 +319,30 @@ func (m *modelImpl) playCmdWithStartTime(opID int, startTime float64) tea.Cmd {
 	}
 }
 
+// checkedAudioLanguages returns every language shown as checked in the picker,
+// in picker order. The checkmark tracks Allows, not the Enabled priority list,
+// so a language the user left alone (English for most users) is still a real
+// preference and must not be demoted to the fallback tail.
+func checkedAudioLanguages(languages []provider.AudioLanguage, pref filter.LanguagePreference) []string {
+	codes := make([]string, 0, len(languages))
+	seen := make(map[string]struct{}, len(languages))
+	for _, l := range languages {
+		if !pref.Allows(l.Code) || !pref.Allows(l.Display) {
+			continue
+		}
+		code := lang.Normalize(l.Code)
+		if code == "" {
+			continue
+		}
+		if _, dup := seen[code]; dup {
+			continue
+		}
+		seen[code] = struct{}{}
+		codes = append(codes, code)
+	}
+	return codes
+}
+
 // disabledAudioCodes returns the explicit off-list in a stable order so the
 // player fallback cannot prefer a language the user switched off.
 func disabledAudioCodes(pref filter.LanguagePreference) []string {
@@ -329,7 +354,7 @@ func disabledAudioCodes(pref filter.LanguagePreference) []string {
 	return codes
 }
 
-// preferredAudioFor returns the first enabled language the source actually
+// preferredAudioFor returns the first checked language the source actually
 // offers, so the player starts on the user's top preference instead of the
 // manifest's first rendition. Empty means none of the preferences are present.
 func preferredAudioFor(src provider.MediaSource, enabled []string) string {
@@ -490,7 +515,7 @@ func (m *modelImpl) playDownloadedFileCmd(opID int, filePath, title string) tea.
 		resolved := model.ResolvedMedia{
 			SeriesTitle:            title,
 			Playback:               sources,
-			AudioLanguages:         audioPref.Enabled,
+			AudioLanguages:         checkedAudioLanguages(m.availableLanguages(), audioPref),
 			DisabledAudioLanguages: disabledAudioCodes(audioPref),
 		}
 		result, err := m.players.PlayWithSources(sources, resolved, playerName)
