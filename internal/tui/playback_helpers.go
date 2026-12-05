@@ -16,6 +16,11 @@ func (m *modelImpl) rankAndSelectSources() {
 	}
 
 	prefs := m.filterScope.For(m.appMode)
+	if prefs.Track != provider.TrackDual && filter.UsesOriginalAudio(m.appMode, m.audioMode) {
+		// Sub mode plays the original audio, so a disabled language must not
+		// remove the sub source before the user can pick it.
+		prefs.Audio = filter.NewLanguagePreference(nil, nil)
+	}
 	ranked := service.PreparePlaybackSources(m.resolved.Playback, service.PlaybackOptions{
 		Mode:                         m.appMode,
 		Preferences:                  &prefs,

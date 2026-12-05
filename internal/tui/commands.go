@@ -280,14 +280,24 @@ func (m *modelImpl) playCmdWithStartTime(opID int, startTime float64) tea.Cmd {
 	resolved := *m.resolved
 	resolved.StartTime = startTime
 	resolved.SubtitleLanguage = m.subtitleLanguage
-	audioPref := m.modePreferences(m.appMode).Audio
+	modePrefs := m.modePreferences(m.appMode)
+	audioPref := modePrefs.Audio
 	checked := checkedAudioLanguages(m.availableLanguages(), audioPref)
 	resolved.AudioLanguages = checked
 	resolved.DisabledAudioLanguages = disabledAudioCodes(audioPref)
+	// Sub mode starts on the original audio regardless of the language list;
+	// dub, dual and every other mode still use the user's top preference.
+	useOriginal := modePrefs.Track != provider.TrackDual && filter.UsesOriginalAudio(m.appMode, m.audioMode)
+	if useOriginal {
+		resolved.AudioLanguages = nil
+		resolved.DisabledAudioLanguages = nil
+	}
 	// Every advertised rendition stays attached so the user can switch tracks
 	// in the player; the preference only decides which one starts playing.
 	for i := range sources {
-		if code := preferredAudioFor(sources[i], checked); code != "" {
+		if useOriginal {
+			sources[i].PreferredAudio = filter.OriginalAudioLanguage(sources[i])
+		} else if code := preferredAudioFor(sources[i], checked); code != "" {
 			sources[i].PreferredAudio = code
 		}
 	}

@@ -118,3 +118,26 @@ func legacyTrack(raw string) provider.AudioTrack {
 		return provider.TrackUnknown
 	}
 }
+
+// UsesOriginalAudio reports whether anime sub mode must ignore the user's
+// language list in favour of the stream's original audio. Dub mode and all
+// other content modes keep the configured preference.
+func UsesOriginalAudio(mode provider.ContentType, audioMode string) bool {
+	return mode == provider.ModeAnime && !strings.EqualFold(strings.TrimSpace(audioMode), provider.AudioDub)
+}
+
+// originalAnimeLanguage is used when a provider leaves its sub lane untagged.
+const originalAnimeLanguage = "ja"
+
+// OriginalAudioLanguage returns the source's declared original audio language,
+// using a single manifest language when the lane tag is empty and falling back
+// to Japanese only when nothing is declared.
+func OriginalAudioLanguage(src provider.MediaSource) string {
+	if code := strings.TrimSpace(src.Language); code != "" {
+		return code
+	}
+	if len(src.Audio.Languages) == 1 {
+		return src.Audio.Languages[0]
+	}
+	return originalAnimeLanguage
+}

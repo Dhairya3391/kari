@@ -82,6 +82,11 @@ func (s *DownloadService) BatchDownloadWithActiveAndPreferred(
 			continue
 		}
 		prefs := filter.FromLegacy(qualityMode, qualityMode, languages, "", "", false, preferredProvider).For(mode)
+		if filter.UsesOriginalAudio(mode, ep.Audio) {
+			// A sub download keeps its original audio even when that language
+			// is switched off in the picker; dub still obeys the filter.
+			prefs.Audio = filter.NewLanguagePreference(nil, nil)
+		}
 		langFiltered := filter.FilterLanguages(resolved.Playback, mode, prefs.Audio)
 		tiered := filter.SelectTier(langFiltered, prefs.Quality)
 		if len(tiered) > 0 {
