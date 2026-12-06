@@ -292,7 +292,7 @@ func TestLoadMigratesRenamedProviderIDs(t *testing.T) {
 			Defaults: filter.Preferences{PreferredProvider: "sweetfox"},
 			ByMode: map[provider.ContentType]filter.Preferences{
 				provider.ModeMovies: {PreferredProvider: "SweetFox"},
-				provider.ModeTV:     {PreferredProvider: "solis"},
+				provider.ModeTV:     {PreferredProvider: "vumeto"},
 			},
 		},
 	}
@@ -320,8 +320,8 @@ func TestLoadMigratesRenamedProviderIDs(t *testing.T) {
 	if v := got.Filters.ByMode[provider.ModeMovies].PreferredProvider; v != "vidgold" {
 		t.Errorf("Filters.ByMode[movies] = %q, want vidgold", v)
 	}
-	if v := got.Filters.ByMode[provider.ModeTV].PreferredProvider; v != "solis" {
-		t.Errorf("Filters.ByMode[tv] = %q, want solis (unrelated value must not change)", v)
+	if v := got.Filters.ByMode[provider.ModeTV].PreferredProvider; v != "vumeto" {
+		t.Errorf("Filters.ByMode[tv] = %q, want vumeto (unrelated value must not change)", v)
 	}
 
 	// The migration is idempotent: a second load must not change the values.

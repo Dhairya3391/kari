@@ -144,7 +144,7 @@ func TestResolveSourceMovie(t *testing.T) {
 	for _, source := range sources {
 		got[source.Backend] = source
 	}
-	for _, backend := range []string{backendAphrodite, backendShegu, "Vidbox", "Prism", "bandit"} {
+	for _, backend := range []string{backendAphrodite, "Prism"} {
 		source, ok := got[backend]
 		if !ok {
 			t.Fatalf("missing %s source in %+v", backend, sources)
@@ -154,10 +154,6 @@ func TestResolveSourceMovie(t *testing.T) {
 		}
 	}
 
-	shegu := got[backendShegu]
-	if shegu.Quality != "1080p" || shegu.Height != 1080 {
-		t.Fatalf("unexpected shegu quality: %+v", shegu)
-	}
 	prism := got["Prism"]
 	if prism.Type != "dash" || prism.Height != 1080 {
 		t.Fatalf("unexpected prism source: %+v", prism)
@@ -167,10 +163,6 @@ func TestResolveSourceMovie(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(prism.ExtraArgs, " "), "--demuxer-lavf-format=dash") {
 		t.Fatalf("prism DASH row missing demuxer args: %+v", prism.ExtraArgs)
-	}
-	vidbox := got["Vidbox"]
-	if vidbox.Height != 2160 || vidbox.Quality != "Auto (Vidbox)" {
-		t.Fatalf("unexpected vidbox source: %+v", vidbox)
 	}
 	if len(sources[0].Subtitles) != 2 {
 		t.Fatalf("expected two deduped subtitle languages, got %+v", sources[0].Subtitles)
@@ -190,14 +182,12 @@ func TestResolveSourceTVUsesEpisodeCoordinates(t *testing.T) {
 		urls = append(urls, source.URL)
 	}
 	joined := strings.Join(urls, " ")
-	if !strings.Contains(joined, "totallyacdn.cc/tv.m3u8") || !strings.Contains(joined, "shegu.hls.lol/tv.m3u8") {
+	if !strings.Contains(joined, "totallyacdn.cc/tv.m3u8") {
 		t.Fatalf("TV lanes were not resolved: %v", urls)
 	}
 	for path, want := range map[string]string{
-		"/mbox":           "episodeId=3",
-		"/vidbox":         "seasonId=2",
-		"/bandit/streams": "episode=3",
-		"/subs":           "episode=3",
+		"/mbox": "episodeId=3",
+		"/subs": "episode=3",
 	} {
 		if !strings.Contains(queries[path], want) {
 			t.Fatalf("%s query missing %q: %q", path, want, queries[path])
@@ -292,23 +282,23 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 	}{
 		{
 			name:        "503 in one lane does not hide another",
-			statuses:    map[string]int{"/resolve/movie/786892": http.StatusServiceUnavailable},
-			wantBackend: "Vidbox",
+			statuses:    map[string]int{"/mbox": http.StatusServiceUnavailable},
+			wantBackend: backendAphrodite,
 		},
 		{
 			name: "all lanes 503",
 			statuses: map[string]int{
 				"/content/movie/786892": http.StatusServiceUnavailable,
-				"/resolve/movie/786892": http.StatusServiceUnavailable,
-				"/vidbox":               http.StatusServiceUnavailable,
 				"/mbox":                 http.StatusServiceUnavailable,
-				"/bandit/streams":       http.StatusServiceUnavailable,
 			},
 			wantHTTP: http.StatusServiceUnavailable,
 		},
 		{
-			name:     "403 is a hard failure",
-			statuses: map[string]int{"/vidbox": http.StatusForbidden},
+			name: "403 on the only answering lane is a hard failure",
+			statuses: map[string]int{
+				"/content/movie/786892": http.StatusForbidden,
+				"/mbox":                 http.StatusServiceUnavailable,
+			},
 			wantHTTP: http.StatusForbidden,
 		},
 	}
@@ -320,8 +310,8 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 					w.WriteHeader(status)
 					return
 				}
-				if r.URL.Path == "/vidbox" {
-					writeJSON(w, `{"sources":{"Vidbox":{"label":"AUTO","server":"Vidbox","type":"hls","url":"https://edge.vidbox.example/master.m3u8","qualities":[{"resolution":"1080p"}]}}}`)
+				if r.URL.Path == "/content/movie/786892" {
+					writeJSON(w, `{"found":true,"title":"Fixture","url":"https://totallyacdn.cc/master.m3u8?sign=a","type":"hls"}`)
 					return
 				}
 				http.NotFound(w, r)
@@ -333,9 +323,18 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 			switch {
 			case tt.wantHTTP != 0:
 				var httpErr *provider.HTTPError
-				if !errors.As(err, &httpErr) || httpErr.Code != tt.wantHTTP {
-					t.Fatalf("expected HTTP %d error, got %v", tt.wantHTTP, err)
+				if errors.As(err, &httpErr) && httpErr.Code == tt.wantHTTP {
+					return
 				}
+				var pe *provider.ProviderError
+				if errors.As(err, &pe) && pe.Kind == provider.KindBlocked {
+					// 403 is now wrapped as KindBlocked; verify the underlying HTTPError
+					var inner *provider.HTTPError
+					if errors.As(pe.Err, &inner) && inner.Code == tt.wantHTTP {
+						return
+					}
+				}
+				t.Fatalf("expected HTTP %d error, got %v", tt.wantHTTP, err)
 			case tt.wantErr != nil:
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("expected %v, got %v", tt.wantErr, err)
@@ -349,31 +348,6 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestResolveSourceSheguUnknownHeight proves a resolver answer without a
-// height keeps the Auto label instead of being reported as "0p".
-func TestResolveSourceSheguUnknownHeight(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/resolve/movie/786892" {
-			http.NotFound(w, r)
-			return
-		}
-		writeJSON(w, `{"found":true,"url":"https://shegu.hls.lol/movie.m3u8"}`)
-	}))
-	t.Cleanup(server.Close)
-	client := newTestClient(t, server)
-
-	sources, err := client.ResolveSource(context.Background(), "786892", provider.Episode{})
-	if err != nil {
-		t.Fatalf("ResolveSource: %v", err)
-	}
-	if len(sources) != 1 || sources[0].Backend != backendShegu {
-		t.Fatalf("expected only the Shegu row, got %+v", sources)
-	}
-	if sources[0].Quality != "Auto (Shegu)" {
-		t.Fatalf("quality = %q, want Auto (Shegu)", sources[0].Quality)
 	}
 }
 

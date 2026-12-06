@@ -19,7 +19,6 @@ import (
 	"kari/internal/provider/miruro"
 	"kari/internal/provider/movysx"
 	"kari/internal/provider/pengu"
-	"kari/internal/provider/solis"
 	"kari/internal/provider/stremioaddon"
 	"kari/internal/provider/vidgold"
 	"kari/internal/provider/vidora"
@@ -52,12 +51,6 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "pengu",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return pengu.NewClient(d.KeyPool)
-		},
-	},
-	{
-		ID: "solis",
-		Factory: func(d provider.Deps) (provider.Provider, error) {
-			return solis.NewClient(d.KeyPool)
 		},
 	},
 	{

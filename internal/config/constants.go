@@ -60,9 +60,6 @@ const (
 	// SvelteKit deployment while www.miruro.cx hosts the React/API v1 SPA.
 	MiruroBase = "https://miruro.cx"
 
-	// SolisAPIBase is the hosted streaming resolution API deployed on Vercel.
-	SolisAPIBase = "https://solis-api.vercel.app"
-
 	// PenguBase is PenguPlay's aggregator host. Its stream resource lives under
 	// a path segment carrying the bundled access token.
 	PenguBase = "https://pengu.uk"

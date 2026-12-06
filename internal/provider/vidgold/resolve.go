@@ -107,6 +107,7 @@ type laneResult struct {
 	subtitles      []apiSubtitle
 	audioLanguages []string
 	err            error
+	status         int
 }
 
 type variantStream struct {
@@ -164,6 +165,19 @@ func (c *Client) fetchSources(
 	subtitles := collectSubtitles(results)
 	sources := provider.FilterDirectSources(c.buildSources(ctx, results, subtitles))
 	if len(sources) == 0 {
+		// Detect the "all lanes returned 200 with null source" pattern (e.g.
+		// vidgold Turnstile challenge): every lane answered OK but with no stream.
+		// This is a stable, provider-level signal, not an empty catalog.
+		allNull := true
+		for _, result := range results {
+			if result.err != nil || result.source != nil || result.status != http.StatusOK {
+				allNull = false
+				break
+			}
+		}
+		if allNull {
+			return provider.Wrap(c.Name(), "sources", provider.KindBlocked, provider.ErrNoSources)
+		}
 		var lastErr error
 		for _, result := range results {
 			if result.err != nil {
@@ -204,21 +218,22 @@ func (c *Client) fetchLane(ctx context.Context, srv server, tmdbID int, mediaTyp
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-		return laneResult{server: srv}
+		return laneResult{server: srv, status: resp.StatusCode}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return laneResult{server: srv, err: &provider.HTTPError{Code: resp.StatusCode, URL: target}}
+		return laneResult{server: srv, err: &provider.HTTPError{Code: resp.StatusCode, URL: target}, status: resp.StatusCode}
 	}
 
 	var data apiResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBytes)).Decode(&data); err != nil {
-		return laneResult{server: srv, err: fmt.Errorf("vidgold lane %s decode: %w", srv.key, err)}
+		return laneResult{server: srv, err: fmt.Errorf("vidgold lane %s decode: %w", srv.key, err), status: resp.StatusCode}
 	}
 	return laneResult{
 		server:         srv,
 		source:         data.Source,
 		subtitles:      data.Subtitles,
 		audioLanguages: spokenLanguages(data.Meta),
+		status:         resp.StatusCode,
 	}
 }
 

@@ -744,6 +744,7 @@ func TestFetchLaneSendsBrowserFetchHeaders(t *testing.T) {
 		"Sec-Fetch-Mode": "cors",
 		"Sec-Fetch-Dest": "empty",
 		"Sec-Fetch-Site": "same-origin",
+		"Sec-Ch-Ua":      `"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"`,
 		"User-Agent":     config.DesktopUserAgent,
 		"Referer":        srv.URL + "/embed/" + route,
 		"Accept":         "application/json",
@@ -752,6 +753,22 @@ func TestFetchLaneSendsBrowserFetchHeaders(t *testing.T) {
 		if got := captured.Get(header); got != value {
 			t.Errorf("%s = %q, want %q", header, got, value)
 		}
+	}
+}
+
+func TestFetchEmbedBlocksOnForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "challenge", http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"k"}), srv.URL, srv.URL)
+	if err != nil {
+		t.Fatalf("NewClientWithURLs: %v", err)
+	}
+	_, err = client.fetchEmbed(context.Background(), "movie/27205")
+	if provider.KindOf(err) != provider.KindBlocked {
+		t.Fatalf("fetchEmbed kind = %q, want %q (err = %v)", provider.KindOf(err), provider.KindBlocked, err)
 	}
 }
 

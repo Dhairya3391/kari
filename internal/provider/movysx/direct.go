@@ -26,13 +26,13 @@ import (
 const defaultStreamBase = "https://api.wecollege.net"
 
 // sourceEndpoints returns the current city shards serving encrypted payloads.
-// vegas (no embed), dallas (route removed) and berlin (upstream Cloudflare
-// block) were probed dead and are excluded so resolution never waits on them.
+// dallas (route removed) is excluded so resolution never waits on it. vegas
+// and berlin were once dead but now answer with valid sources.
 func sourceEndpoints() []string {
 	return []string{
 		"miami", "boise", "chicago", "reno", "oakland", "seattle",
 		"phoenix", "atlanta", "portland", "austin",
-		"munich", "paris", "delhi", "cancun",
+		"munich", "paris", "delhi", "cancun", "vegas", "berlin",
 	}
 }
 

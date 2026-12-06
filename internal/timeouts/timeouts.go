@@ -133,7 +133,6 @@ const (
 	CinejoyLane        = 10500 * time.Millisecond // measured 6s * 1.75
 	VidgoldLane        = 14 * time.Second         // measured 8s * 1.75
 	VidgoldMaster      = 7 * time.Second          // measured 4s * 1.75
-	SolisCheck         = 3500 * time.Millisecond  // measured 2s * 1.75
 	StreambaseFallback = 10500 * time.Millisecond // measured 6s * 1.75
 	LaneBudget         = 10500 * time.Millisecond // measured 6s * 1.75
 

@@ -368,6 +368,10 @@ func (c *Client) fetchEmbed(ctx context.Context, route string) (embedPage, error
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusForbidden {
+			return embedPage{}, provider.Wrap("vidrift", "embed", provider.KindBlocked,
+				&provider.HTTPError{Code: resp.StatusCode, URL: endpoint})
+		}
 		return embedPage{}, &provider.HTTPError{Code: resp.StatusCode, URL: endpoint}
 	}
 
@@ -431,6 +435,8 @@ func (c *Client) fetchLane(ctx context.Context, route, token, lane string) (lane
 	req.Header.Set("Sec-Fetch-Mode", "cors")
 	req.Header.Set("Sec-Fetch-Dest", "empty")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	// The lane's Cloudflare rule 403s on a Chrome UA without a matching hint.
+	req.Header.Set("Sec-Ch-Ua", `"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"`)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

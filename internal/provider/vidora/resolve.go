@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,14 +56,6 @@ type contentResponse struct {
 	Type  string `json:"type"`
 }
 
-// sheguResponse is the Shegu resolver result: a direct signed HLS master and
-// the highest rendition height its manifest advertises.
-type sheguResponse struct {
-	Found     bool   `json:"found"`
-	URL       string `json:"url"`
-	MaxHeight int    `json:"maxHeight"`
-}
-
 // streamResponse is shared by the Vidbox and Prism (mbox) players on
 // stream.hls.lol. Moscow returns the same envelope but with an unusable
 // player-internal token, so it is not queried.
@@ -95,27 +86,6 @@ type streamTrack struct {
 	Quality string `json:"quality"`
 	Lang    string `json:"lang"`
 	Mode    string `json:"mode"`
-}
-
-// banditResponse is Bandit's per-server listing. Each stream is already a
-// direct master playlist.
-type banditResponse struct {
-	Found   bool           `json:"found"`
-	Servers []banditServer `json:"servers"`
-}
-
-// banditServer is one Bandit lane (Bolo, bandit, …).
-type banditServer struct {
-	Name    string         `json:"name"`
-	Streams []banditStream `json:"streams"`
-}
-
-// banditStream is one Bandit playlist. Bandit also advertises HLS subtitle
-// playlists per stream, but those are not VTT files; the global subtitle
-// lookup supplies usable tracks instead.
-type banditStream struct {
-	Quality string `json:"quality"`
-	URL     string `json:"url"`
 }
 
 // subsResponse is Vidora's subtitle lookup result.
@@ -188,10 +158,7 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 func (c *Client) fetchSources(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
 	lanes := []lane{
 		{name: "aphrodite", fetch: c.fetchAphrodite},
-		{name: "shegu", fetch: c.fetchShegu},
-		{name: "vidbox", fetch: c.fetchVidbox},
 		{name: "prism", fetch: c.fetchPrism},
-		{name: "bandit", fetch: c.fetchBandit},
 	}
 
 	results := make([]laneResult, len(lanes))
@@ -392,72 +359,6 @@ func (c *Client) playlistDuration(ctx context.Context, target string) (int, floa
 	return segments, seconds, nil
 }
 
-// fetchShegu asks the Shegu resolver for a direct signed master.
-func (c *Client) fetchShegu(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
-	target := fmt.Sprintf("%s/resolve/movie/%d", c.endpoints.Shegu, coords.tmdbID)
-	if coords.mediaType == provider.MediaTypeTV {
-		target = fmt.Sprintf("%s/resolve/tv/%d/%d/%d", c.endpoints.Shegu, coords.season, coords.episode, coords.tmdbID)
-	}
-
-	var payload sheguResponse
-	if err := c.getJSON(ctx, target, &payload); err != nil {
-		return nil, err
-	}
-	playlist := strings.TrimSpace(payload.URL)
-	if !payload.Found || playlist == "" {
-		return nil, provider.ErrNoSources
-	}
-
-	quality := "Auto (" + backendShegu + ")"
-	// QualityLabelFromHeight renders non-positive heights as "0p" or "-1p".
-	// Only a real height yields a usable resolution label.
-	if payload.MaxHeight > 0 {
-		quality = kit.QualityLabelFromHeight(payload.MaxHeight)
-	}
-	return []provider.MediaSource{
-		c.newSource(playlist, quality, backendShegu, provider.SourceTypeHLS, payload.MaxHeight),
-	}, nil
-}
-
-// fetchVidbox resolves the Vidbox player lane.
-func (c *Client) fetchVidbox(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
-	var payload streamResponse
-	if err := c.getJSON(ctx, c.streamTarget("vidbox", coords), &payload); err != nil {
-		return nil, err
-	}
-
-	keys := make([]string, 0, len(payload.Sources))
-	for key := range payload.Sources {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	var sources []provider.MediaSource
-	for _, key := range keys {
-		source := payload.Sources[key]
-		playlist := strings.TrimSpace(source.URL)
-		if playlist == "" {
-			continue
-		}
-		backend := strings.TrimSpace(source.Server)
-		if backend == "" {
-			backend = key
-		}
-		height := maxDeclaredHeight(source.Qualities)
-		quality := "Auto (" + backend + ")"
-		if height == 0 {
-			if label := strings.TrimSpace(source.Label); label != "" && !strings.EqualFold(label, "auto") {
-				quality = label
-			}
-		}
-		sources = append(sources, c.newSource(playlist, quality, backend, provider.SourceTypeHLS, height))
-	}
-	if len(sources) == 0 {
-		return nil, provider.ErrNoSources
-	}
-	return sources, nil
-}
-
 // fetchPrism resolves the Prism (mbox) player lane. Its tracks are
 // single-file DASH or HLS renditions rather than one adaptive master.
 func (c *Client) fetchPrism(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
@@ -500,50 +401,6 @@ func (c *Client) fetchPrism(ctx context.Context, coords coordinates) ([]provider
 			source.ExtraArgs = []string{"--demuxer=lavf", "--demuxer-lavf-format=dash"}
 		}
 		sources = append(sources, source)
-	}
-	if len(sources) == 0 {
-		return nil, provider.ErrNoSources
-	}
-	return sources, nil
-}
-
-// fetchBandit resolves Bandit's listing across every server it advertises.
-func (c *Client) fetchBandit(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
-	params := url.Values{}
-	params.Set("type", coords.mediaType)
-	params.Set("tmdb", strconv.Itoa(coords.tmdbID))
-	if coords.mediaType == provider.MediaTypeTV {
-		params.Set("season", strconv.Itoa(coords.season))
-		params.Set("episode", strconv.Itoa(coords.episode))
-	}
-	target := fmt.Sprintf("%s/bandit/streams?%s", c.endpoints.Pal, params.Encode())
-
-	var payload banditResponse
-	if err := c.getJSON(ctx, target, &payload); err != nil {
-		return nil, err
-	}
-	if !payload.Found {
-		return nil, provider.ErrNoSources
-	}
-
-	var sources []provider.MediaSource
-	for _, server := range payload.Servers {
-		backend := strings.TrimSpace(server.Name)
-		if backend == "" {
-			backend = "Bandit"
-		}
-		for _, stream := range server.Streams {
-			playlist := strings.TrimSpace(stream.URL)
-			if playlist == "" {
-				continue
-			}
-			height := kit.QualityHeight(stream.Quality)
-			quality := strings.TrimSpace(stream.Quality)
-			if quality == "" {
-				quality = "Auto (" + backend + ")"
-			}
-			sources = append(sources, c.newSource(playlist, quality, backend, provider.SourceTypeHLS, height))
-		}
 	}
 	if len(sources) == 0 {
 		return nil, provider.ErrNoSources
@@ -608,17 +465,6 @@ func (c *Client) streamTarget(path string, coords coordinates) string {
 	return fmt.Sprintf("%s/%s?%s", c.endpoints.Stream, path, params.Encode())
 }
 
-// maxDeclaredHeight returns the tallest resolution a player advertises.
-func maxDeclaredHeight(qualities []streamQuality) int {
-	height := 0
-	for _, quality := range qualities {
-		if parsed := kit.QualityHeight(quality.Resolution); parsed > height {
-			height = parsed
-		}
-	}
-	return height
-}
-
 // newSource builds a directly playable row tagged with its backend.
 func (c *Client) newSource(playlist, quality, backend, sourceType string, height int) provider.MediaSource {
 	return provider.MediaSource{
@@ -655,6 +501,9 @@ func (c *Client) getJSON(ctx context.Context, target string, payload any) error 
 		return provider.ErrNoSources
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusForbidden {
+			return provider.Wrap(c.Name(), target, provider.KindBlocked, &provider.HTTPError{Code: resp.StatusCode, URL: target})
+		}
 		return &provider.HTTPError{Code: resp.StatusCode, URL: target}
 	}
 
