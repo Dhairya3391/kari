@@ -465,7 +465,7 @@ func (m *modelImpl) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.settingsIndex == 0 {
 					return m.startAniListAuth()
 				}
-				if m.settingsIndex == 1 {
+				if m.settingsIndex == 1 && !m.traktAuthActive {
 					return m.startTraktAuth()
 				}
 			}

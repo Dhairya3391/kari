@@ -172,6 +172,12 @@ func (m *modelImpl) handleGlobalKeys(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 	case key.Matches(msg, m.keys.Calendar):
+		if m.activeView == viewSettings &&
+			m.settingsCategory == CategoryAccounts &&
+			(m.settingsIndex == 0 || m.settingsIndex == 1) &&
+			msg.String() == "c" {
+			return nil, false
+		}
 		switch m.activeView {
 		case viewSearch:
 			if m.queryInput.Focused() || m.seriesList.SettingFilter() {
