@@ -72,7 +72,7 @@ const fallbackSearchTimeout = timeouts.StreambaseFallback
 // multi-search directly and filters exclusively for animation titles (genre
 // ID 16). For movies/TV, it queries the meilisearch index and normalizes
 // media types, falling back to a direct TMDB multi-search when the index is
-// unreachable.
+// unreachable or answers with no hits.
 func (b *Base) Search(ctx context.Context, query string, mode provider.ContentType) ([]provider.SearchResult, error) {
 	logging.Debug("stream search start", "mode", mode, "query", query)
 	if mode == provider.ModeCartoon {
@@ -89,12 +89,19 @@ func (b *Base) Search(ctx context.Context, query string, mode provider.ContentTy
 	if searcher == nil {
 		searcher = NewClient()
 	}
-	results, err := searcher.SearchWithMode(ctx, query, mode)
+	// The index is optional, so a slow or empty answer must not hold search
+	// hostage: bound the attempt and let the TMDB fallback take over.
+	indexCtx, indexCancel := context.WithTimeout(ctx, timeouts.StreambaseIndex)
+	results, err := searcher.SearchWithMode(indexCtx, query, mode)
+	indexCancel()
+	if err == nil && len(results) == 0 {
+		// An empty 200 from the index is not proof the title does not exist:
+		// its TV collection has been empty for whole periods. Treat a zero-hit
+		// answer as a miss and ask TMDB directly.
+		err = provider.ErrNoResults
+	}
 	if err != nil {
-		if errors.Is(err, provider.ErrNoResults) {
-			return nil, err
-		}
-		logging.Debug("stream search index failed, falling back to direct TMDB search", "mode", mode, "query", query, "err", err)
+		logging.Debug("stream search index unusable, falling back to direct TMDB search", "mode", mode, "query", query, "err", err)
 		fallbackCtx, fallbackCancel := context.WithTimeout(context.WithoutCancel(ctx), fallbackSearchTimeout)
 		defer fallbackCancel()
 		fallbackResults, fallbackErr := b.searchTMDB(fallbackCtx, query, mode)

@@ -166,7 +166,7 @@ func TestVidGoldResolveMovie(t *testing.T) {
 	})
 
 	mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Referer") != playerBase+"/" {
+		if r.Header.Get("Referer") != playerBase+"/embed/movie/550" {
 			http.Error(w, "missing stream referer", http.StatusForbidden)
 			return
 		}
@@ -247,8 +247,8 @@ https://cdn.example.com/s5/seg0.ts
 				t.Errorf("sources[%d].Bitrate = %d, want 16000000", i, sources[i].Bitrate)
 			}
 		}
-		if sources[i].Referer != playerBase+"/" {
-			t.Errorf("sources[%d].Referer = %q, want player referer", i, sources[i].Referer)
+		if sources[i].Referer != playerBase+"/embed/movie/550" {
+			t.Errorf("sources[%d].Referer = %q, want embed referer", i, sources[i].Referer)
 		}
 		if sources[i].SuppressOrigin {
 			t.Errorf("sources[%d].SuppressOrigin = true, want Origin derived from referer", i)
@@ -488,12 +488,145 @@ func TestLaneSourcesUsesUpstreamLabelAsBackend(t *testing.T) {
 			URL:       "https://cdn.example.com/master.m3u8",
 			Qualities: []apiQuality{{Quality: "1080p", URL: "https://cdn.example.com/1080.mp4", Type: "mp4"}},
 		},
-	}, nil)
+	}, nil, "https://player.example.com/embed/movie/1")
 	if len(sources) != 1 || sources[0].Backend != "Upstream Lane" {
 		t.Fatalf("sources = %+v, want Upstream Lane backend", sources)
 	}
 	if sources[0].Height != 1080 {
 		t.Errorf("Height = %d, want 1080", sources[0].Height)
+	}
+}
+
+// TestVidGoldResolveDubbedAudio covers the player's dub protocol: the language
+// list decides which `audio=` probes run, a probe only counts when the reply
+// confirms that code, and every dub becomes one row tagged with its language.
+func TestVidGoldResolveDubbedAudio(t *testing.T) {
+	const playerBase = "https://player.vidgold.net"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/vd/v1/", func(w http.ResponseWriter, r *http.Request) {
+		wantPath := "/vd/v1/" + dubKey(provider.MediaTypeMovie, 550, 0, 0, "") + "/langs"
+		if r.URL.Path != wantPath {
+			http.Error(w, "bad key: "+r.URL.Path, http.StatusNotFound)
+			return
+		}
+		writeJSON(t, w, map[string]any{
+			"langs": []map[string]string{
+				{"c": "fr", "n": "French dub"},
+				{"c": "hi", "n": "Hindi dub"},
+				{"c": "ptbr", "n": "ptbr dub"},
+				{"c": "Bad Code!", "n": "invalid"},
+			},
+		})
+	})
+
+	mux.HandleFunc("/movie", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if audio := q.Get("audio"); audio != "" {
+			if q.Get("hevc") != "1" {
+				http.Error(w, "dub without hevc", http.StatusBadRequest)
+				return
+			}
+			if q.Get("sources") != "s3" {
+				http.Error(w, "dub on the wrong lane", http.StatusBadRequest)
+				return
+			}
+			switch audio {
+			case "hi":
+				writeJSON(t, w, map[string]any{"source": map[string]any{
+					"source": "s3", "label": "Ingot", "audio": "hi",
+					"qualities": []map[string]string{
+						{"quality": "1080p", "url": "https://cdn.example.com/dub/hi-1080.mp4", "type": "mp4"},
+						{"quality": "720p", "url": "https://cdn.example.com/dub/hi-720.mp4", "type": "mp4"},
+					},
+				}})
+			case "ptbr":
+				writeJSON(t, w, map[string]any{"source": map[string]any{
+					"source": "s3", "label": "Ingot", "audio": "ptbr",
+					"qualities": []map[string]string{
+						{"quality": "720p", "url": "https://cdn.example.com/dub/pt-720.mp4", "type": "mp4"},
+					},
+				}})
+			default:
+				// The lane has no such dub.
+				writeJSON(t, w, map[string]any{"meta": nil, "source": nil, "subtitles": []any{}})
+			}
+			return
+		}
+		if q.Get("sources") != "s2" {
+			writeJSON(t, w, map[string]any{"meta": nil, "source": nil, "subtitles": []any{}})
+			return
+		}
+		writeJSON(t, w, map[string]any{"source": map[string]any{
+			"source": "s2", "label": "Bullion",
+			"qualities": []map[string]string{
+				{"quality": "1080p", "url": "https://cdn.example.com/base-1080.mp4", "type": "mp4"},
+			},
+		}})
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, playerBase)
+	if err != nil {
+		t.Fatalf("NewClientWithURLs: %v", err)
+	}
+
+	sources, err := client.ResolveSource(context.Background(), "550", provider.Episode{TMDBID: 550})
+	if err != nil {
+		t.Fatalf("ResolveSource failed: %v", err)
+	}
+
+	byLanguage := make(map[string]provider.MediaSource, len(sources))
+	for _, source := range sources {
+		byLanguage[source.Language] = source
+	}
+	if len(sources) != 3 {
+		t.Fatalf("expected 3 rows (1 original + 2 dubs), got %d: %+v", len(sources), sources)
+	}
+	if _, ok := byLanguage["fr"]; ok {
+		t.Errorf("French dub row must not appear when the lane has no dub")
+	}
+
+	hindi, ok := byLanguage["hi"]
+	if !ok {
+		t.Fatalf("missing Hindi dub row: %+v", sources)
+	}
+	if hindi.AudioLabel != "Hindi" {
+		t.Errorf("Hindi AudioLabel = %q, want Hindi", hindi.AudioLabel)
+	}
+	if hindi.Audio.Track != provider.TrackDub {
+		t.Errorf("Hindi track = %q, want dub", hindi.Audio.Track)
+	}
+	if got := strings.Join(hindi.Audio.Languages, ","); got != "hi" {
+		t.Errorf("Hindi languages = %q, want hi", got)
+	}
+	if hindi.Backend != "Ingot" || hindi.Quality != "1080p" || hindi.Height != 1080 {
+		t.Errorf("Hindi row = %+v, want Ingot 1080p", hindi)
+	}
+
+	portuguese, ok := byLanguage["pt"]
+	if !ok {
+		t.Fatalf("missing ptbr dub row mapped to pt: %+v", sources)
+	}
+	if portuguese.AudioLabel != "Portuguese" {
+		t.Errorf("Portuguese AudioLabel = %q, want Portuguese", portuguese.AudioLabel)
+	}
+
+	original := byLanguage[""].Backend
+	if original != "Bullion" {
+		t.Errorf("original row backend = %q, want Bullion", original)
+	}
+
+	declared := false
+	for _, language := range client.AudioLanguages() {
+		if language.Code == "hi" && language.Display != "" {
+			declared = true
+		}
+	}
+	if !declared {
+		t.Errorf("AudioLanguages() must declare hi so settings can filter it")
 	}
 }
 

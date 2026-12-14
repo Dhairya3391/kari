@@ -113,16 +113,15 @@ func TestMoviesSearchNormalizesMediaType(t *testing.T) {
 	if len(results) != 1 || results[0].MediaType != provider.MediaTypeMovie || results[0].TMDBID != 27205 {
 		t.Errorf("results = %+v", results)
 	}
-	if _, err := b.Search(context.Background(), "zzz", provider.ModeTV); !isNoResults(err) {
-		t.Errorf("empty index must be ErrNoResults, got %v", err)
+	// The index can answer 200 with an empty collection; that must fall back
+	// to TMDB instead of reporting no results.
+	tvResults, err := b.Search(context.Background(), "zzz", provider.ModeTV)
+	if err != nil {
+		t.Fatalf("empty index fallback: %v", err)
 	}
-}
-
-func isNoResults(err error) bool {
-	if err == nil {
-		return false
+	if len(tvResults) != 1 || tvResults[0].Title != "Rick and Morty" || tvResults[0].MediaType != provider.MediaTypeTV {
+		t.Errorf("empty-index fallback results = %+v", tvResults)
 	}
-	return strings.Contains(err.Error(), "no results")
 }
 
 // TestFetchEpisodesMovieSynthetic proves movies resolve without network.

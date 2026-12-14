@@ -29,10 +29,9 @@ const (
 	// maxAPIBytes caps one lane's JSON response. The API embeds a full media
 	// playlist for some lanes, so responses can be large but never unbounded.
 	maxAPIBytes = 8 << 20
-	// maxPlaylistBytes caps master probing. Every video variant lives near the
-	// top of a master, and a media playlist needs only enough lines to prove it
-	// has no stream variants — this keeps 4K detection cheap on metered links.
-	maxPlaylistBytes = 64 << 10
+	// maxPlaylistBytes caps master probing. Variant streams live near the top;
+	// allow a bit more headroom for larger masters while still bounding reads.
+	maxPlaylistBytes = 256 << 10
 )
 
 var (
@@ -83,6 +82,9 @@ type apiSource struct {
 	URL       string       `json:"url"`
 	Qualities []apiQuality `json:"qualities"`
 	Height    int          `json:"h"`
+	// Audio names the dubbed track the reply actually carries. It is the only
+	// trustworthy confirmation that a requested dub exists.
+	Audio string `json:"audio"`
 }
 
 type apiQuality struct {
@@ -100,12 +102,14 @@ type apiSubtitle struct {
 }
 
 // laneResult is one server's answer. A nil source with a nil error means the
-// lane simply has nothing for this title.
+// lane simply has nothing for this title. dub is set when the answer belongs
+// to a dubbed-audio probe rather than the original lane fan-out.
 type laneResult struct {
 	server         server
 	source         *apiSource
 	subtitles      []apiSubtitle
 	audioLanguages []string
+	dub            *dubAudio
 	err            error
 	status         int
 }
@@ -157,13 +161,14 @@ func (c *Client) fetchSources(
 		wg.Add(1)
 		go func(i int, srv server) {
 			defer wg.Done()
-			results[i] = c.fetchLane(ctx, srv, tmdbID, mediaType, season, epNum)
+			results[i] = c.fetchLane(ctx, srv, tmdbID, mediaType, season, epNum, nil)
 		}(i, srv)
 	}
 	wg.Wait()
 
 	subtitles := collectSubtitles(results)
-	sources := provider.FilterDirectSources(c.buildSources(ctx, results, subtitles))
+	referer := c.playerReferer(mediaType, tmdbID, season, epNum)
+	sources := provider.FilterDirectSources(c.buildSources(ctx, results, subtitles, referer))
 	if len(sources) == 0 {
 		// Detect the "all lanes returned 200 with null source" pattern (e.g.
 		// vidgold Turnstile challenge): every lane answered OK but with no stream.
@@ -192,19 +197,31 @@ func (c *Client) fetchSources(
 
 	select {
 	case updates <- sources:
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+
+	// Dubbed rows arrive as a second batch: the original rows are already
+	// playable, so a slow language probe never holds them back. The resolve
+	// itself still finishes only after this best-effort phase returns.
+	if dubs := c.dubSources(ctx, tmdbID, mediaType, season, epNum, subtitles, referer); len(dubs) > 0 {
+		select {
+		case updates <- dubs:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // fetchLane asks one VidGold lane for the requested title. A missing stream is
-// a valid answer, not an error.
-func (c *Client) fetchLane(ctx context.Context, srv server, tmdbID int, mediaType string, season, epNum int) laneResult {
+// a valid answer, not an error. A non-nil dub asks for that dubbed track and
+// keeps the answer only when the lane confirms it.
+func (c *Client) fetchLane(ctx context.Context, srv server, tmdbID int, mediaType string, season, epNum int, dub *dubAudio) laneResult {
 	reqCtx, cancel := context.WithTimeout(ctx, timeouts.VidgoldLane)
 	defer cancel()
 
-	target := c.apiURL(mediaType, tmdbID, season, epNum, srv.key)
+	target := c.apiURL(mediaType, tmdbID, season, epNum, srv.key, dub)
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
 	if err != nil {
 		return laneResult{server: srv, err: fmt.Errorf("vidgold request: %w", err)}
@@ -228,11 +245,17 @@ func (c *Client) fetchLane(ctx context.Context, srv server, tmdbID int, mediaTyp
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBytes)).Decode(&data); err != nil {
 		return laneResult{server: srv, err: fmt.Errorf("vidgold lane %s decode: %w", srv.key, err), status: resp.StatusCode}
 	}
+	if dub != nil && (data.Source == nil || !strings.EqualFold(data.Source.Audio, dub.Raw)) {
+		// A lane that ignores `audio` answers with the original track; the
+		// player drops those replies too, so a missing dub is never shown.
+		data.Source = nil
+	}
 	return laneResult{
 		server:         srv,
 		source:         data.Source,
 		subtitles:      data.Subtitles,
 		audioLanguages: spokenLanguages(data.Meta),
+		dub:            dub,
 		status:         resp.StatusCode,
 	}
 }
@@ -256,12 +279,18 @@ func spokenLanguages(raw json.RawMessage) []string {
 }
 
 // apiURL builds the lane endpoint. Query parameters are sorted for stable
-// request URLs.
-func (c *Client) apiURL(mediaType string, tmdbID, season, epNum int, key string) string {
+// request URLs. A dub probe mirrors the player's request: its own script adds
+// `audio` only to an Ingot request that already carries hevc=1, and a request
+// without hevc=1 answers from the original track.
+func (c *Client) apiURL(mediaType string, tmdbID, season, epNum int, key string, dub *dubAudio) string {
 	params := url.Values{}
 	params.Set("id", strconv.Itoa(tmdbID))
 	params.Set("mode", "json")
 	params.Set("sources", key)
+	if dub != nil {
+		params.Set("hevc", "1")
+		params.Set("audio", dub.Raw)
+	}
 
 	path := "/movie"
 	if mediaType == provider.MediaTypeTV {
@@ -301,14 +330,14 @@ func (c *Client) playerReferer(mediaType string, tmdbID, season, epNum int) stri
 // buildSources expands every lane answer into playable rows, keeping server
 // order stable so the output does not depend on response timing. Lanes are
 // processed concurrently because each HLS master needs its own probe.
-func (c *Client) buildSources(ctx context.Context, results []laneResult, subtitles []provider.SubtitleOption) []provider.MediaSource {
+func (c *Client) buildSources(ctx context.Context, results []laneResult, subtitles []provider.SubtitleOption, referer string) []provider.MediaSource {
 	groups := make([][]provider.MediaSource, len(results))
 	var wg sync.WaitGroup
 	for i := range results {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			groups[i] = c.laneSources(ctx, results[i], subtitles)
+			groups[i] = c.laneSources(ctx, results[i], subtitles, referer)
 		}(i)
 	}
 	wg.Wait()
@@ -334,13 +363,17 @@ type sourceMeta struct {
 	height         int
 	bitrate        int
 	audioLanguages []string
+	audioLabel     string
+	language       string
+	track          provider.AudioTrack
 	subtitles      []provider.SubtitleOption
+	referer        string
 }
 
 // laneSources turns one server's answer into rows. Explicit MP4 qualities are
 // emitted directly; HLS entries are probed for master variants so 4K tiers are
 // surfaced alongside the adaptive stream.
-func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles []provider.SubtitleOption) []provider.MediaSource {
+func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles []provider.SubtitleOption, referer string) []provider.MediaSource {
 	if result.source == nil {
 		return nil
 	}
@@ -353,6 +386,16 @@ func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles [
 		backend:        backend,
 		audioLanguages: result.audioLanguages,
 		subtitles:      subtitles,
+		referer:        referer,
+	}
+	if result.dub != nil {
+		// A dubbed row describes the track that actually plays, not the
+		// title's spoken languages, so the language filter and the audio
+		// column agree with the stream.
+		meta.audioLanguages = []string{result.dub.Language}
+		meta.audioLabel = dubLabel(result.dub.Language)
+		meta.language = result.dub.Language
+		meta.track = provider.TrackDub
 	}
 
 	var sources []provider.MediaSource
@@ -373,17 +416,17 @@ func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles [
 			}
 			sourceType := qualityType(quality, u)
 			if sourceType == provider.SourceTypeHLS {
-				if variants, err := c.fetchVariants(ctx, u); err != nil {
+				if variants, err := c.fetchVariants(ctx, u, referer); err != nil {
 					logging.Debug("vidgold variant parsing failed; keeping HLS row", "url", logging.Redact(u), "server", result.server.label, "err", err)
 				} else if len(variants) > 0 {
 					bestHeight, bestBitrate := 0, 0
 					for _, variant := range variants {
 						bestHeight = max(bestHeight, variant.Height)
 						bestBitrate = max(bestBitrate, variant.Bandwidth)
-						add(variant.URL, variant.Quality, provider.SourceTypeHLS, sourceMeta{
-							backend: backend, manifestURL: u, height: variant.Height, bitrate: variant.Bandwidth,
-							audioLanguages: result.audioLanguages, subtitles: subtitles,
-						})
+						variantMeta := meta
+						variantMeta.manifestURL = u
+						variantMeta.height, variantMeta.bitrate = variant.Height, variant.Bandwidth
+						add(variant.URL, variant.Quality, provider.SourceTypeHLS, variantMeta)
 					}
 					meta.height, meta.bitrate = bestHeight, bestBitrate
 					add(u, "Auto", provider.SourceTypeHLS, meta)
@@ -402,7 +445,7 @@ func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles [
 		return nil
 	}
 
-	variants, err := c.fetchVariants(ctx, masterURL)
+	variants, err := c.fetchVariants(ctx, masterURL, referer)
 	if err != nil {
 		logging.Debug("vidgold variant parsing failed; falling back to master", "url", logging.Redact(masterURL), "server", result.server.label, "err", err)
 	}
@@ -410,10 +453,10 @@ func (c *Client) laneSources(ctx context.Context, result laneResult, subtitles [
 	for _, variant := range variants {
 		bestHeight = max(bestHeight, variant.Height)
 		bestBitrate = max(bestBitrate, variant.Bandwidth)
-		add(variant.URL, variant.Quality, provider.SourceTypeHLS, sourceMeta{
-			backend: backend, manifestURL: masterURL, height: variant.Height, bitrate: variant.Bandwidth,
-			audioLanguages: result.audioLanguages, subtitles: subtitles,
-		})
+		variantMeta := meta
+		variantMeta.manifestURL = masterURL
+		variantMeta.height, variantMeta.bitrate = variant.Height, variant.Bandwidth
+		add(variant.URL, variant.Quality, provider.SourceTypeHLS, variantMeta)
 	}
 	// Always offer the adaptive master alongside individual tiers.
 	meta.height, meta.bitrate = bestHeight, bestBitrate
@@ -461,10 +504,13 @@ func (c *Client) newMediaSource(target, quality, sourceType string, meta sourceM
 		Bitrate:     meta.bitrate,
 		Backend:     meta.backend,
 		Type:        sourceType,
-		Referer:     c.playerBase + "/",
+		Referer:     meta.referer,
 		UserAgent:   config.DesktopUserAgent,
+		Language:    meta.language,
+		AudioLabel:  meta.audioLabel,
 		Audio: provider.AudioInfo{
 			Languages: meta.audioLanguages,
+			Track:     meta.track,
 		},
 		Subtitles: meta.subtitles,
 	}
@@ -487,7 +533,7 @@ func resolutionLabel(height int) string {
 
 // fetchVariants reads an HLS master and returns its individual quality tiers,
 // highest first. Non-master playlists simply yield no variants.
-func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variantStream, error) {
+func (c *Client) fetchVariants(ctx context.Context, masterURL, referer string) ([]variantStream, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeouts.VidgoldMaster)
 	defer cancel()
 
@@ -496,7 +542,7 @@ func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variant
 		return nil, fmt.Errorf("vidgold master request: %w", err)
 	}
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
-	req.Header.Set("Referer", c.playerBase+"/")
+	req.Header.Set("Referer", referer)
 	req.Header.Set("Origin", c.playerBase)
 
 	resp, err := c.httpClient.Do(req)
@@ -554,8 +600,8 @@ func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variant
 			}
 			fullURL := baseURL.ResolveReference(refURL).String()
 			label := resolutionLabel(curHeight)
-			if curHeight == 0 {
-				label = "1080p"
+			if curHeight <= 0 {
+				label = "Auto"
 			}
 
 			variants = append(variants, variantStream{

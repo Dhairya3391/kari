@@ -65,6 +65,10 @@ const (
 	SearchGrace       = 3000 * time.Millisecond // sparse first result: let other providers answer
 	SearchGraceFast   = 1750 * time.Millisecond // full first page: still allow slower providers in
 	SearchBackfill    = 15 * time.Second        // detached collection after an early return
+	// StreambaseIndex caps one search-index attempt. It is a fixed cap, not a
+	// measured P95: the index is optional and the TMDB fallback covers a slow
+	// or empty answer.
+	StreambaseIndex = 6 * time.Second
 )
 
 // Source-resolution budgets. Measured P95 ~30s for a multi-lane live resolve
@@ -127,12 +131,16 @@ const (
 
 // Provider-internal fan-out budgets, each measured P95 * 1.75.
 const (
-	BingrShard         = 5250 * time.Millisecond  // measured 3s * 1.75
-	BingrFanout        = 8750 * time.Millisecond  // measured 5s * 1.75
-	CinejoyServer      = 5250 * time.Millisecond  // measured 3s * 1.75
-	CinejoyLane        = 10500 * time.Millisecond // measured 6s * 1.75
-	VidgoldLane        = 14 * time.Second         // measured 8s * 1.75
-	VidgoldMaster      = 7 * time.Second          // measured 4s * 1.75
+	BingrShard    = 5250 * time.Millisecond  // measured 3s * 1.75
+	BingrFanout   = 8750 * time.Millisecond  // measured 5s * 1.75
+	CinejoyServer = 5250 * time.Millisecond  // measured 3s * 1.75
+	CinejoyLane   = 10500 * time.Millisecond // measured 6s * 1.75
+	VidgoldLane   = 14 * time.Second         // measured 8s * 1.75
+	VidgoldMaster = 7 * time.Second          // measured 4s * 1.75
+	// VidgoldDub caps the whole dubbed-audio fan-out. It is a fixed cap, not
+	// a measured P95: dubbed rows are a best-effort extra published after the
+	// original rows, so a slow dub lookup must never delay playback.
+	VidgoldDub         = 9 * time.Second
 	StreambaseFallback = 10500 * time.Millisecond // measured 6s * 1.75
 	LaneBudget         = 10500 * time.Millisecond // measured 6s * 1.75
 

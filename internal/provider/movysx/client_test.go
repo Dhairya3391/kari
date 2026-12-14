@@ -19,10 +19,11 @@ import (
 )
 
 type movyFixture struct {
-	tmdb      *httptest.Server
-	stream    *httptest.Server
-	seed      string
-	tmdbPaths []string
+	tmdb        *httptest.Server
+	stream      *httptest.Server
+	seed        string
+	tmdbPaths   []string
+	missingLang []string // stream paths that arrived without Accept-Language
 }
 
 func newMovyFixture(t *testing.T, shardPayload func() string) *movyFixture {
@@ -45,6 +46,9 @@ func newMovyFixture(t *testing.T, shardPayload func() string) *movyFixture {
 	t.Cleanup(fx.tmdb.Close)
 
 	fx.stream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept-Language") == "" {
+			fx.missingLang = append(fx.missingLang, r.URL.Path)
+		}
 		switch {
 		case r.URL.Path == "/seed":
 			if r.URL.Query().Get("mediaId") == "" {
@@ -113,6 +117,10 @@ func TestResolveSourceMovie(t *testing.T) {
 	}
 	if len(fx.tmdbPaths) == 0 || fx.tmdbPaths[0] != "/movie/27205" {
 		t.Errorf("expected TMDB movie lookup, got %v", fx.tmdbPaths)
+	}
+	// The source service answers 403 when the referer has no language header.
+	if len(fx.missingLang) > 0 {
+		t.Errorf("stream requests missing Accept-Language: %v", fx.missingLang)
 	}
 	if len(sources) != 2 {
 		t.Fatalf("expected 2 deduped sources, got %d", len(sources))

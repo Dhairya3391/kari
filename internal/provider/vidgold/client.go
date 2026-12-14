@@ -27,9 +27,10 @@ import (
 )
 
 var (
-	_ provider.Provider          = (*Client)(nil)
-	_ provider.Presenter         = (*Client)(nil)
-	_ provider.StreamingProvider = (*Client)(nil)
+	_ provider.Provider             = (*Client)(nil)
+	_ provider.Presenter            = (*Client)(nil)
+	_ provider.StreamingProvider    = (*Client)(nil)
+	_ provider.AudioLanguagesSource = (*Client)(nil)
 )
 
 // Client implements provider.Provider against VidGold and its resolution API.
@@ -76,6 +77,34 @@ func (c *Client) Modes() []provider.Mode {
 		{Name: provider.ModeTV, Priority: 2},
 		{Name: provider.ModeCartoon, Priority: 2},
 	}
+}
+
+// vidgoldAudioLanguages is the dubbed-audio catalog the player advertises.
+// Codes come from the player's own language menu; English is listed because
+// every title keeps its original track. Declaring them lets settings offer
+// per-language filters, and a disabled code hides the matching dubbed rows.
+var vidgoldAudioLanguages = []provider.AudioLanguage{
+	{Code: "en", Display: "English"},
+	{Code: "hi", Display: "Hindi"},
+	{Code: "ta", Display: "Tamil"},
+	{Code: "te", Display: "Telugu"},
+	{Code: "bn", Display: "Bengali"},
+	{Code: "ml", Display: "Malayalam"},
+	{Code: "fr", Display: "French"},
+	{Code: "es", Display: "Spanish"},
+	{Code: "pt", Display: "Portuguese"},
+	{Code: "ru", Display: "Russian"},
+	{Code: "de", Display: "German"},
+	{Code: "it", Display: "Italian"},
+	{Code: "ar", Display: "Arabic"},
+	{Code: "id", Display: "Indonesian"},
+	{Code: "tr", Display: "Turkish"},
+	{Code: "uk", Display: "Ukrainian"},
+}
+
+// AudioLanguages implements provider.AudioLanguagesSource.
+func (c *Client) AudioLanguages() []provider.AudioLanguage {
+	return vidgoldAudioLanguages
 }
 
 // Search delegates title resolution to the shared TMDB-backed streambase.

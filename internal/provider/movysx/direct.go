@@ -25,6 +25,10 @@ import (
 // defaultStreamBase is the source service backing direct resolution.
 const defaultStreamBase = "https://api.wecollege.net"
 
+// browserAcceptLanguage is required by the source service: it answers 403
+// forbidden to requests that carry a Movy referer but no language header.
+const browserAcceptLanguage = "en-US,en;q=0.9"
+
 // sourceEndpoints returns the current city shards serving encrypted payloads.
 // dallas (route removed) is excluded so resolution never waits on it. vegas
 // and berlin were once dead but now answer with valid sources.
@@ -297,6 +301,7 @@ func (c *Client) fetchSeed(ctx context.Context, tmdbID int) (string, error) {
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
 	req.Header.Set("Referer", config.MovyReferer)
 	req.Header.Set("Origin", "https://www.movy.sx")
+	req.Header.Set("Accept-Language", browserAcceptLanguage)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -350,6 +355,7 @@ func (c *Client) fetchEndpointSources(ctx context.Context, endpoint string, para
 		req.Header.Set("Referer", config.MovyReferer)
 		req.Header.Set("Origin", "https://www.movy.sx")
 		req.Header.Set("Accept", "application/json, text/plain, */*")
+		req.Header.Set("Accept-Language", browserAcceptLanguage)
 
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
