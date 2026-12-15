@@ -160,6 +160,33 @@ const (
 	// Its watch pages embed a short-lived sealed payload holding the streams
 	// that replaced the retired shard API on api.bingr.st.
 	BingrSiteBase = "https://bingr.one"
+	// MovieBoxAPIBase is the primary MovieBox mobile BFF host. The MovieBox
+	// frontend mirrors (movieboxonline.net, officialmoviebox.com,
+	// 123moviesfree.club, netnaija.film, m2box.org, …) all share this backend.
+	MovieBoxAPIBase = "https://apig.inmoviebox.com"
+	// MovieBoxAPIFallback1..6 are alternate MovieBox BFF hosts used when the
+	// primary host fails over.
+	MovieBoxAPIFallback1 = "https://api6.aoneroom.com"
+	MovieBoxAPIFallback2 = "https://api5.aoneroom.com"
+	MovieBoxAPIFallback3 = "https://api4.aoneroom.com"
+	MovieBoxAPIFallback4 = "https://api4sg.aoneroom.com"
+	MovieBoxAPIFallback5 = "https://api3.aoneroom.com"
+	MovieBoxAPIFallback6 = "https://api6sg.aoneroom.com"
+	// MovieBoxGatewaySecret is the base64-encoded HMAC key MovieBox's mobile
+	// gateway uses for x-tr-signature request signing.
+	MovieBoxGatewaySecret = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"
+	// MovieBoxAppID is the gateway appid the mobile client sends on every
+	// signed request.
+	MovieBoxAppID = "4U01pxRu278GqCZKY9"
+	// MovieBoxCertSHA256 is the pinned certificate digest mixed into the
+	// X-Client-Build stamp.
+	MovieBoxCertSHA256 = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
+	// MovieBoxBuildSalt is the salt appended to the build stamp digest.
+	MovieBoxBuildSalt = "oneroom"
+	// MovieBoxCaptionUserAgent is the Dalvik UA MovieBox's mobile app sends to
+	// the external-captions endpoint.
+	MovieBoxCaptionUserAgent = "Dalvik/2.1.0 (Linux; U; Android 13; SM-S918B Build/TP1A.220624.014)"
+
 	// DefaultDiscordAppID is the Kari Discord application used for Rich
 	// Presence. Its registered name is what users see as the activity verb
 	// ("Watching Kari"); the KARI_DISCORD_APP_ID env var overrides it for

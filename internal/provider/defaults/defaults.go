@@ -17,6 +17,7 @@ import (
 	"kari/internal/provider/famelack"
 	"kari/internal/provider/jellyfin"
 	"kari/internal/provider/miruro"
+	"kari/internal/provider/moviebox"
 	"kari/internal/provider/movysx"
 	"kari/internal/provider/pengu"
 	"kari/internal/provider/stremioaddon"
@@ -39,6 +40,12 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "movysx",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return movysx.NewClient(d.KeyPool)
+		},
+	},
+	{
+		ID: "moviebox",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return moviebox.NewClient()
 		},
 	},
 	{
