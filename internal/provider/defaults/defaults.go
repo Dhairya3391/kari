@@ -45,7 +45,7 @@ var DefaultProviders = []provider.Descriptor{
 	{
 		ID: "moviebox",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
-			return moviebox.NewClient()
+			return moviebox.NewClient(d.KeyPool)
 		},
 	},
 	{

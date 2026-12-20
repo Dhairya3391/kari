@@ -29,6 +29,7 @@ import (
 	"kari/internal/logging"
 	"kari/internal/provider"
 	"kari/internal/provider/kit"
+	"kari/internal/tmdb"
 )
 
 // providerID is the stable registry identifier.
@@ -56,9 +57,12 @@ type Client struct {
 	hosts       []string
 	info        clientInfo
 	forwardedIP string
+	keyPool     *tmdb.KeyPool
+	tmdbBase    string
 
-	mu    sync.Mutex
-	token string
+	mu         sync.Mutex
+	token      string
+	matchCache map[string]string
 }
 
 // clientInfo is the device metadata sent inside X-Client-Info. BuildTag is
@@ -88,9 +92,15 @@ type clientInfo struct {
 }
 
 // NewClient constructs the MovieBox provider against the production API host
-// pool.
-func NewClient() (*Client, error) {
-	return newClient(movieBoxHosts())
+// pool. keyPool supplies TMDB metadata for titles selected from TMDB-keyed
+// providers, whose handles are TMDB IDs rather than MovieBox subject IDs.
+func NewClient(keyPool *tmdb.KeyPool) (*Client, error) {
+	client, err := newClient(movieBoxHosts())
+	if err != nil {
+		return nil, err
+	}
+	client.keyPool = keyPool
+	return client, nil
 }
 
 // movieBoxHosts returns the ordered API hosts. It returns a fresh slice each
@@ -543,6 +553,7 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 		return nil, fmt.Errorf("moviebox resolve: empty subject id: %w", provider.ErrNoSources)
 	}
 	isSeries := episode.Season > 0 || episode.Episode > 0
+	subjectID = c.resolveSubjectID(ctx, subjectID, isSeries)
 
 	streams, err := c.fetchPlayInfo(ctx, subjectID, episode, isSeries)
 	if err != nil {
