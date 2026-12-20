@@ -137,6 +137,13 @@ const (
 	CinejoyLane   = 10500 * time.Millisecond // measured 6s * 1.75
 	VidgoldLane   = 14 * time.Second         // measured 8s * 1.75
 	VidgoldMaster = 7 * time.Second          // measured 4s * 1.75
+	// VideasyCap bounds one cap.js pass solve (challenge, proof-of-work,
+	// redeem). It is a fixed cap, not measured: the WASM proof-of-work
+	// dominates at a few seconds, and the pass then serves every lane for
+	// its 30-minute TTL.
+	VideasyCap = 21 * time.Second
+	// VideasyLane bounds one sources-lane lookup.
+	VideasyLane = 14 * time.Second
 	// VidgoldDub caps the whole dubbed-audio fan-out. It is a fixed cap, not
 	// a measured P95: dubbed rows are a best-effort extra published after the
 	// original rows, so a slow dub lookup must never delay playback.

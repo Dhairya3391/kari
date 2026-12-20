@@ -68,6 +68,15 @@ const (
 	// as a user setting; changing it requires a provider update.
 	PenguToken = "KEryOGTSr--crKpZc9l-xr0xd-NMbkVaT7JwlK8N2xc"
 
+	// KartoonsAPIBase is the Kartoons Stremio-compatible API root. Its
+	// catalog, meta, stream and subtitle resources all require the bundled
+	// access token as a query parameter.
+	KartoonsAPIBase = "https://api.kartoons.to/api/stremio"
+	// KartoonsToken is the bundled Kartoons access token. It belongs to this
+	// provider's upstream identity, so it is compiled in rather than exposed
+	// as a user setting; changing it requires a provider update.
+	KartoonsToken = "1_WUgMsiNP2TrHTRPElpXgWuMfYVvzIsWDssbsbQbOc"
+
 	// CnoBase is the main web and API base for Cno (https://cno.to).
 	CnoBase = "https://cno.to"
 	// CnoReferer satisfies hotlink and header protection on Cno API and stream requests.
@@ -140,6 +149,19 @@ const (
 	// serves both the embed document and its /api/source lanes.
 	VidRiftSiteBase  = "https://vidrift.net"
 	VidRiftEmbedBase = "https://embed.vidrift.net"
+
+	// VideasyAPIBase is Videasy's sources API. Every lane lookup requires an
+	// x-cap-pass header minted by its cap.js proof-of-work gate; the player
+	// origin supplies the embed Referer and ships the hashwx WASM solver.
+	VideasyAPIBase = "https://api.videasy.org"
+	// VideasyPlayerBase is the embed player origin Videasy serves.
+	VideasyPlayerBase = "https://player.videasy.org"
+	// VideasyCapKey is the public cap.js site key the player bundles in its
+	// env config; it scopes the challenge endpoint used to mint a pass.
+	VideasyCapKey = "2066768323"
+	// VideasyHashwxWASM is the default cap.js hashwx solver module used by the
+	// player's cap widget (pinned to the cap.js wasm version it loads).
+	VideasyHashwxWASM = "https://cdn.jsdelivr.net/npm/@cap.js/wasm@0.0.8/browser/hashwx.wasm"
 
 	// AniDreamBase is the AniDream web application (https://anidream.to).
 	// It is a TanStack Start SPA whose catalog, playback, and reader data

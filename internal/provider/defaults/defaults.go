@@ -16,11 +16,13 @@ import (
 	"kari/internal/provider/cno"
 	"kari/internal/provider/famelack"
 	"kari/internal/provider/jellyfin"
+	"kari/internal/provider/kartoons"
 	"kari/internal/provider/miruro"
 	"kari/internal/provider/moviebox"
 	"kari/internal/provider/movysx"
 	"kari/internal/provider/pengu"
 	"kari/internal/provider/stremioaddon"
+	"kari/internal/provider/videasy"
 	"kari/internal/provider/vidgold"
 	"kari/internal/provider/vidora"
 	"kari/internal/provider/vidrift"
@@ -61,6 +63,12 @@ var DefaultProviders = []provider.Descriptor{
 		},
 	},
 	{
+		ID: "kartoons",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return kartoons.NewClient(d.KeyPool)
+		},
+	},
+	{
 		ID: "cinecat",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return cinecat.NewClient(d.KeyPool)
@@ -89,6 +97,12 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "vidora",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return vidora.NewClient(d.KeyPool)
+		},
+	},
+	{
+		ID: "videasy",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return videasy.NewClient(d.KeyPool)
 		},
 	},
 	{
