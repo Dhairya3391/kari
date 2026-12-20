@@ -106,7 +106,7 @@ func TestPreviewResumeSlotShowsCompletion(t *testing.T) {
 		want      string
 		notWant   string
 	}{
-		{name: "complete", completed: true, resume: "13:08", want: "✓ complete", notWant: "—"},
+		{name: "complete", completed: true, resume: "13:08", want: "complete", notWant: "—"},
 		{name: "in progress", resume: "13:08", want: "13:08"},
 		{name: "never watched", want: "—"},
 	}

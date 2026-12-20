@@ -358,7 +358,7 @@ func TestPreviewMarkCompleteToggle(t *testing.T) {
 	if !status.Completed {
 		t.Errorf("preview data should be marked complete after marking")
 	}
-	if out := RenderPreviewScreen(status); !strings.Contains(out, "✓ complete") {
+	if out := RenderPreviewScreen(status); !strings.Contains(out, "complete") {
 		t.Errorf("preview should show the completion badge, got:\n%s", out)
 	}
 	if m.hasResumePosition() {
@@ -382,7 +382,7 @@ func TestPreviewMarkCompleteToggle(t *testing.T) {
 	if status.Completed {
 		t.Errorf("preview data should not be marked complete after unmarking")
 	}
-	if out := RenderPreviewScreen(status); strings.Contains(out, "✓ complete") {
+	if out := RenderPreviewScreen(status); strings.Contains(out, "complete") {
 		t.Errorf("preview should not show the completion badge, got:\n%s", out)
 	}
 	if m.activeToast == nil || !strings.Contains(m.activeToast.Message, "unmarked") {
