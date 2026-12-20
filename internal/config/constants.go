@@ -156,10 +156,10 @@ const (
 	// Way2MoviesOrigin is the site origin the scraper authorizes.
 	Way2MoviesOrigin = "https://way2movies.vip"
 
-	// BingrSiteBase is Bingr's current web application (https://bingr.one).
+	// BingrSiteBase is Bingr's current web application (https://bingr.st).
 	// Its watch pages embed a short-lived sealed payload holding the streams
 	// that replaced the retired shard API on api.bingr.st.
-	BingrSiteBase = "https://bingr.one"
+	BingrSiteBase = "https://bingr.st"
 	// MovieBoxAPIBase is the primary MovieBox mobile BFF host. The MovieBox
 	// frontend mirrors (movieboxonline.net, officialmoviebox.com,
 	// 123moviesfree.club, netnaija.film, m2box.org, …) all share this backend.

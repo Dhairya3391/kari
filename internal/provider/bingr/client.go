@@ -2,7 +2,7 @@
 // a movie, television and cartoon catalog.
 //
 // Playback comes from the sealed stream payload embedded in each
-// https://bingr.one/watch page. Anime is served by Miruro, which already
+// https://bingr.st/watch page. Anime is served by Miruro, which already
 // carries the same MegaPlay lanes, so Bingr no longer declares that mode.
 package bingr
 
