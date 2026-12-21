@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"kari/internal/filter"
 	"kari/internal/model"
@@ -123,6 +124,23 @@ func TestPreviewResumeSlotShowsCompletion(t *testing.T) {
 				t.Fatalf("preview must not show %q:\n%s", tt.notWant, out)
 			}
 		})
+	}
+}
+
+func TestPreviewCompletionBadgeOrder(t *testing.T) {
+	data := PreviewData{
+		SeriesTitle: "Frieren",
+		Completed:   true,
+		Width:       100,
+		Height:      24,
+		Accent:      ResolveAccent(model.KindTV, "Auto"),
+	}
+	out := ansi.Strip(RenderPreviewScreen(data))
+	if !strings.Contains(out, "complete ✓") {
+		t.Errorf("completion badge must read 'complete ✓', got:\n%s", out)
+	}
+	if strings.Contains(out, "complete →") {
+		t.Errorf("completion badge must not use an arrow, got:\n%s", out)
 	}
 }
 

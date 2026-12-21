@@ -225,7 +225,7 @@ func renderPreviewMeta(data PreviewData, st Styles, metaW int) string {
 		metaRows = append(metaRows, fit(st.Dim.Render("skip data  ")+st.Current.Render(data.SkipInfo)))
 	}
 	if data.Completed {
-		metaRows = append(metaRows, fit(st.Dim.Render("resume     ")+st.Ok.Render("✓")+" "+st.Current.Render("complete →")))
+		metaRows = append(metaRows, fit(st.Dim.Render("resume     ")+st.Current.Render("complete")+" "+st.Ok.Render("✓")))
 	} else if data.ResumePosition == "" {
 		metaRows = append(metaRows, st.Dim.Render("resume     ")+st.Dim.Render("—"))
 	} else {
