@@ -239,15 +239,21 @@ func (c *Client) fetchSources(ctx context.Context, coords coordinates) ([]provid
 	return sources, nil
 }
 
-// fetchAphrodite asks the Content edge for its HLS master.
+// fetchAphrodite asks the Content edge for its HLS master through a signed
+// PoW session. The edge answers unsigned lookups with a short stand-in clip;
+// signed requests return the title's real master.
 func (c *Client) fetchAphrodite(ctx context.Context, coords coordinates) ([]provider.MediaSource, error) {
-	target := fmt.Sprintf("%s/content/movie/%d", c.endpoints.Content, coords.tmdbID)
+	path := fmt.Sprintf("/content/movie/%d", coords.tmdbID)
 	if coords.mediaType == provider.MediaTypeTV {
-		target = fmt.Sprintf("%s/content/tv/%d/%d/%d", c.endpoints.Content, coords.tmdbID, coords.season, coords.episode)
+		path = fmt.Sprintf("/content/tv/%d/%d/%d", coords.tmdbID, coords.season, coords.episode)
 	}
 
 	var payload contentResponse
-	if err := c.getJSON(ctx, target, &payload); err != nil {
+	if err := c.contentGate.GetJSON(ctx, path, &payload); err != nil {
+		var httpErr *provider.HTTPError
+		if errors.As(err, &httpErr) && httpErr.Code == http.StatusForbidden {
+			return nil, provider.Wrap(c.Name(), c.endpoints.Content+path, provider.KindBlocked, httpErr)
+		}
 		return nil, err
 	}
 	playlist := strings.TrimSpace(payload.URL)
@@ -257,10 +263,8 @@ func (c *Client) fetchAphrodite(ctx context.Context, coords coordinates) ([]prov
 	if !payload.Found || strings.TrimSpace(payload.Title) == "" || playlist == "" || payload.Type != provider.SourceTypeHLS {
 		return nil, provider.ErrNoSources
 	}
-	// The content edge gates real playlists behind the site's proof-of-work
-	// challenge. An unauthenticated lookup still answers with a signed URL,
-	// but that URL serves a ~64s "not available" clip. Never surface it: a
-	// sibling lane can provide real playback instead.
+	// Keep the stand-in check as a safety net in case the edge changes its
+	// session requirements again: a sibling lane can provide real playback.
 	if c.isPlaceholderPlaylist(ctx, playlist) {
 		logging.Debug("vidora aphrodite served a placeholder playlist", "tmdb", coords.tmdbID)
 		return nil, provider.ErrNoSources

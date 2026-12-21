@@ -339,6 +339,34 @@ func TestFetchEpisodesTVAppendedSeasonsBatch(t *testing.T) {
 	}
 }
 
+func TestFetchTitle(t *testing.T) {
+	fake := &hostFake{t: t, routes: map[string]func() (int, string){
+		"api.themoviedb.org/3/movie/27205": func() (int, string) {
+			return 200, `{"id":27205,"title":"Inception"}`
+		},
+		"api.themoviedb.org/3/tv/1396": func() (int, string) {
+			return 200, `{"id":1396,"name":"Breaking Bad"}`
+		},
+	}}
+	hc := &http.Client{Transport: fake}
+	b, err := newForTest(tmdb.NewKeyPool([]string{"k"}),
+		hc, NewClientWithHTTPClient(&http.Client{Transport: fake}))
+	if err != nil {
+		t.Fatalf("newForTest: %v", err)
+	}
+	movie, err := b.FetchTitle(context.Background(), 27205, provider.MediaTypeMovie)
+	if err != nil || movie != "Inception" {
+		t.Errorf("movie title = %q, err = %v", movie, err)
+	}
+	tv, err := b.FetchTitle(context.Background(), 1396, provider.MediaTypeTV)
+	if err != nil || tv != "Breaking Bad" {
+		t.Errorf("tv title = %q, err = %v", tv, err)
+	}
+	if _, err := b.FetchTitle(context.Background(), 0, provider.MediaTypeMovie); err == nil {
+		t.Error("invalid id must error")
+	}
+}
+
 func isHTTP500(err error) bool {
 	if err == nil {
 		return false

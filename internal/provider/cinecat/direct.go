@@ -34,11 +34,12 @@ var (
 const aphroditeBackend = "Aphrodite"
 
 // errCapRequired marks the cap.js proof-of-work gate or a Cloudflare rate
-// limit on the ZCDN and sources lanes. Those lanes are optional: the ungated
-// Aphrodite edge still provides playable sources, so this error only demotes
-// the gated lanes. It wraps ErrNoSources so a fully gated upstream stays a
-// benign "empty catalog" answer and never trips the provider circuit breaker,
-// while its text still names the cause when no lane can serve the title.
+// limit on the ZCDN and sources lanes. Those lanes are optional: the Aphrodite
+// edge uses its own PoW session gate and still provides playable sources, so
+// this error only demotes the gated lanes. It wraps ErrNoSources so a fully
+// gated upstream stays a benign "empty catalog" answer and never trips the
+// provider circuit breaker, while its text still names the cause when no lane
+// can serve the title.
 var errCapRequired = fmt.Errorf("cinecat: gated lanes unavailable (cap pass required or rate limited): %w", provider.ErrNoSources)
 
 type zcdnResponse struct {
@@ -505,8 +506,8 @@ func (c *Client) fetchLaneStreams(ctx context.Context, lane string, tmdbID int, 
 }
 
 // fetchAphrodite asks Cinecat's Aphrodite content API for the title's HLS
-// master. It is independent of ZCDN: a ZCDN miss or a missing Aphrodite entry
-// never prevents the other from serving playback.
+// master through a signed PoW session. It is independent of ZCDN: a ZCDN miss
+// or a missing Aphrodite entry never prevents the other from serving playback.
 func (c *Client) fetchAphrodite(ctx context.Context, tmdbID int, mediaType string, season, epNum int) (string, error) {
 	if strings.TrimSpace(c.aphroditeBase) == "" {
 		return "", provider.ErrNoSources
@@ -515,35 +516,16 @@ func (c *Client) fetchAphrodite(ctx context.Context, tmdbID int, mediaType strin
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	var target string
+	var path string
 	if mediaType == provider.MediaTypeTV {
-		target = fmt.Sprintf("%s/content/tv/%d/%d/%d", c.aphroditeBase, tmdbID, season, epNum)
+		path = fmt.Sprintf("/content/tv/%d/%d/%d", tmdbID, season, epNum)
 	} else {
-		target = fmt.Sprintf("%s/content/movie/%d", c.aphroditeBase, tmdbID)
-	}
-
-	req, err := c.newRequest(reqCtx, target)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("cinecat aphrodite: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return "", provider.ErrNoSources
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", &provider.HTTPError{Code: resp.StatusCode, URL: target}
+		path = fmt.Sprintf("/content/movie/%d", tmdbID)
 	}
 
 	var data aphroditeResponse
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return "", fmt.Errorf("cinecat aphrodite decode: %w", err)
+	if err := c.contentGate.GetJSON(reqCtx, path, &data); err != nil {
+		return "", err
 	}
 
 	playlist := strings.TrimSpace(data.URL)

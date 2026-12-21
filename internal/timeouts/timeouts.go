@@ -142,6 +142,11 @@ const (
 	// dominates at a few seconds, and the pass then serves every lane for
 	// its 30-minute TTL.
 	VideasyCap = 21 * time.Second
+	// AphroditeGate bounds one Aphrodite content session mint (challenge,
+	// proof-of-work, report, index). It is a fixed cap, not measured: the
+	// SHA-256 proof-of-work dominates at under a second, and the session then
+	// serves content lookups for about 30 minutes.
+	AphroditeGate = 10 * time.Second
 	// VideasyLane bounds one sources-lane lookup.
 	VideasyLane = 14 * time.Second
 	// VidgoldDub caps the whole dubbed-audio fan-out. It is a fixed cap, not

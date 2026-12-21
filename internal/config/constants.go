@@ -98,14 +98,15 @@ const (
 	// the former c3204a347 hosts were retired and now answer 429. The new edge
 	// (and the sources API) additionally require an x-cap-pass header obtained
 	// from a cap.js proof-of-work; without it these lanes answer 401. The
-	// Aphrodite lane below is ungated and remains the primary playback source.
+	// Aphrodite lane below uses its own athenaxo PoW session gate.
 	CinecatCDNBase = "https://zcdn1.e6dd8d160-edge.workers.dev"
 	// CinecatSourcesAPIBase is Cinecat's multi-lane sources API. It lists the
 	// available streaming backends and resolves each one by TMDB coordinates.
 	CinecatSourcesAPIBase = "https://edge.cinecat.eu"
 	// CinecatAphroditeBase is Cinecat's self-hosted Aphrodite content lookup.
 	// It resolves a TMDB title straight to its HLS master on the totallyacdn.cc
-	// edge, independently of the ZCDN token API.
+	// edge, independently of the ZCDN token API. Real masters require a signed
+	// X-Az session minted by solving the athenaxo proof-of-work gate.
 	CinecatAphroditeBase = "https://cdn.hls.lol"
 	CinecatSubsBase      = "https://sub.vdrk.site"
 
@@ -117,6 +118,11 @@ const (
 	// endpoint returns the player's direct stream lanes; the site origin is
 	// sent as the session's parentOrigin.
 	VumetoPlayerBase = "https://player.vumeto.live"
+
+	// KissBaeBase is the KissBae web application (https://kissbae.com), a
+	// TMDB-keyed Asian drama and movie stream index. Its search API maps a
+	// title to the slug used by watch pages, which list the embed servers.
+	KissBaeBase = "https://kissbae.com"
 
 	// VidGoldPlayerBase is the embed player origin VidGold uses. The player
 	// cascades over seven internal stream lanes (Aurum, Sovereign, Bullion,
@@ -132,7 +138,9 @@ const (
 	// and only needs this origin as the hotlink Referer.
 	VidoraBase = "https://vidora.ac"
 	// VidoraContentBase is Vidora's Aphrodite content edge, a TMDB-keyed
-	// lookup that returns a signed HLS master on the totallyacdn.cc CDN.
+	// lookup that returns a signed HLS master on the totallyacdn.cc CDN. Real
+	// masters require a signed X-Az session minted by solving the athenaxo
+	// proof-of-work gate.
 	VidoraContentBase = "https://cdn.hls.lol"
 	// VidoraStreamBase serves the Vidbox and Prism (mbox) player lanes.
 	VidoraStreamBase = "https://stream.hls.lol"

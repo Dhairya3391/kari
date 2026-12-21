@@ -25,6 +25,7 @@ import (
 	"kari/internal/config"
 	"kari/internal/httpclient"
 	"kari/internal/provider"
+	"kari/internal/provider/aphrodite"
 	"kari/internal/provider/streambase"
 	"kari/internal/timeouts"
 	"kari/internal/tmdb"
@@ -56,6 +57,8 @@ type Client struct {
 	base       *streambase.Base
 	httpClient *http.Client
 	endpoints  Endpoints
+	// contentGate mints and signs the Aphrodite content edge's PoW session.
+	contentGate *aphrodite.Gate
 	// laneBudget bounds one lane request so a stuck upstream cannot hold
 	// the whole resolve to the service deadline.
 	laneBudget time.Duration
@@ -85,11 +88,17 @@ func NewClientWithEndpoints(keyPool *tmdb.KeyPool, endpoints Endpoints) (*Client
 	if err != nil {
 		return nil, fmt.Errorf("vidora streambase: %w", err)
 	}
+	httpClient := httpclient.NewWithUserAgent(config.DesktopUserAgent)
+	contentGate, err := aphrodite.NewGate(httpClient, endpoints.Content, endpoints.Site+"/")
+	if err != nil {
+		return nil, fmt.Errorf("vidora aphrodite gate: %w", err)
+	}
 	return &Client{
-		base:       base,
-		httpClient: httpclient.NewWithUserAgent(config.DesktopUserAgent),
-		endpoints:  endpoints,
-		laneBudget: timeouts.LaneBudget,
+		base:        base,
+		httpClient:  httpClient,
+		endpoints:   endpoints,
+		contentGate: contentGate,
+		laneBudget:  timeouts.LaneBudget,
 	}, nil
 }
 

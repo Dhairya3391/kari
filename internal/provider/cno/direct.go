@@ -135,17 +135,9 @@ func (c *Client) fetchSources(
 	if detailErr != nil {
 		resolveErr = detailErr
 	} else {
-		for _, hls := range c.hlsSources(detail) {
-			sources, err := c.fetchHLSSources(ctx, hls.url, hls.label)
-			if errors.Is(err, errNotOnServer) || errors.Is(err, provider.ErrNoSources) {
-				continue
-			}
-			allSources, resolveErr = sources, err
-			break
-		}
-		if allSources == nil && resolveErr == nil {
-			resolveErr = provider.ErrNoSources
-		}
+		lanes := c.hlsSources(detail)
+		lanes = append(lanes, c.familyLanes(tmdbID, mediaType, season, epNum)...)
+		allSources, resolveErr = c.resolveHLSLanes(ctx, lanes)
 	}
 
 	subWg.Wait()
@@ -292,6 +284,86 @@ func (c *Client) fetchSubtitles(
 	}
 
 	return options, nil
+}
+
+// resolveHLSLanes probes every advertised HLS lane at the same time and
+// merges their quality tiers. Lanes are independent servers, so a slow or
+// missing title on one lane must not hide the tiers the other lanes host.
+func (c *Client) resolveHLSLanes(ctx context.Context, lanes []discoveredSource) ([]provider.MediaSource, error) {
+	type laneResult struct {
+		sources []provider.MediaSource
+		err     error
+	}
+	unique := make([]discoveredSource, 0, len(lanes))
+	seenLanes := make(map[string]bool, len(lanes))
+	for _, lane := range lanes {
+		if seenLanes[lane.url] {
+			continue
+		}
+		seenLanes[lane.url] = true
+		unique = append(unique, lane)
+	}
+
+	results := make([]laneResult, len(unique))
+	var wg sync.WaitGroup
+	for i, lane := range unique {
+		wg.Add(1)
+		go func(index int, target discoveredSource) {
+			defer wg.Done()
+			results[index].sources, results[index].err = c.fetchHLSSources(ctx, target.url, target.label)
+		}(i, lane)
+	}
+	wg.Wait()
+
+	seen := make(map[string]bool)
+	var sources []provider.MediaSource
+	var errs []error
+	for _, result := range results {
+		if result.err != nil {
+			if !errors.Is(result.err, errNotOnServer) && !errors.Is(result.err, provider.ErrNoSources) {
+				errs = append(errs, result.err)
+			}
+			continue
+		}
+		for _, source := range result.sources {
+			if seen[source.URL] {
+				continue
+			}
+			seen[source.URL] = true
+			sources = append(sources, source)
+		}
+	}
+
+	if len(sources) > 0 {
+		return sources, nil
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return nil, provider.ErrNoSources
+}
+
+// familyLanes returns the HLS master of every server family the site runs.
+// The listing names only the family picked for the visitor, and that family
+// can be missing a title the others host; probing the whole set at the same
+// time surfaces those extra servers instead of failing on the one name.
+func (c *Client) familyLanes(tmdbID int, mediaType string, season, epNum int) []discoveredSource {
+	var path string
+	if mediaType == provider.MediaTypeTV {
+		path = fmt.Sprintf("tv/%d/%d/%d", tmdbID, season, epNum)
+	} else {
+		path = fmt.Sprintf("movie/%d", tmdbID)
+	}
+
+	families := []int{18, 19, 20, 21, 22, 23}
+	lanes := make([]discoveredSource, 0, len(families))
+	for _, family := range families {
+		lanes = append(lanes, discoveredSource{
+			url:   fmt.Sprintf("%s/api/s/%d/%s?v=3", c.siteBase, family, path),
+			label: fmt.Sprintf("Server %d", family),
+		})
+	}
+	return lanes
 }
 
 func (c *Client) fetchHLSSources(

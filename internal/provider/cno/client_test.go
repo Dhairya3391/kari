@@ -58,17 +58,18 @@ https://v.lumenbox.top/v/token/3840x2160/index.m3u8
 https://v.lumenbox.top/v/token/1920x1080/index.m3u8`
 	const subListJSON = `{"files":[{"id":"os-123","lang":"en","label":"English"},{"id":"os-456","lang":"es","label":"Spanish"}]}`
 
-	var sawVersionedHLS, sawDeadServer, sawSameOrigin bool
+	var sawVersionedHLS, sawSameOrigin bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/movie/6977":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(movieDetail))
 		case strings.Contains(r.URL.Path, "/api/s/20/"):
-			sawDeadServer = true
 			http.NotFound(w, r)
 		case r.URL.Path == "/api/s/21/movie/6977":
-			sawVersionedHLS = r.URL.Query().Get("v") == "9"
+			if r.URL.Query().Get("v") == "9" {
+				sawVersionedHLS = true
+			}
 			sawSameOrigin = r.Header.Get("Sec-Fetch-Site") == "same-origin"
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			_, _ = w.Write([]byte(hlsManifest))
@@ -91,9 +92,6 @@ https://v.lumenbox.top/v/token/1920x1080/index.m3u8`
 		t.Fatalf("ResolveSource failed: %v", err)
 	}
 
-	if sawDeadServer {
-		t.Error("the retired server 20 endpoint must not be requested")
-	}
 	if !sawVersionedHLS {
 		t.Error("HLS path from the detail listing was not used verbatim")
 	}
@@ -171,17 +169,16 @@ https://v.lumenbox.top/v/token/1080p/index.m3u8`
 			wantHit:   []string{"/api/s/25/movie/6977", "/api/s/22/movie/6977"},
 		},
 		{
-			name:    "all masters 404",
-			detail:  deadMasters,
-			wantErr: provider.ErrNoSources,
-			wantHit: []string{"/api/s/21/movie/6977", "/api/s/23/movie/6977"},
+			name:      "listed masters dead, another family hosts",
+			detail:    deadMasters,
+			wantCount: 1,
+			wantHit:   []string{"/api/s/21/movie/6977", "/api/s/23/movie/6977", "/api/s/22/movie/6977"},
 		},
 		{
-			name:       "non-HLS sources ignored",
-			detail:     embedAndMaster,
-			wantCount:  1,
-			wantHit:    []string{"/api/s/22/movie/6977"},
-			wantNotHit: []string{"/api/s/21/movie/6977"},
+			name:      "non-HLS sources ignored",
+			detail:    embedAndMaster,
+			wantCount: 1,
+			wantHit:   []string{"/api/s/22/movie/6977"},
 		},
 	}
 
@@ -252,6 +249,61 @@ https://v.lumenbox.top/v/token/1080p/index.m3u8`
 				}
 			}
 		})
+	}
+}
+
+// TestCnoResolveFamiliesInParallel proves the resolver keeps every family's
+// tiers. The listing names one dead family while two others host the title,
+// so a sequential resolver that stops at the named family would return none.
+func TestCnoResolveFamiliesInParallel(t *testing.T) {
+	const (
+		detail   = `{"sources":[{"kind":"hls","url":"/api/s/21/movie/6977?v=9","label":"Server 21"}]}`
+		family20 = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080
+https://v.example.test/twenty/1080p/index.m3u8`
+		family22 = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720
+https://v.example.test/twentytwo/720p/index.m3u8`
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/movie/6977":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(detail))
+		case strings.Contains(r.URL.Path, "/api/s/20/"):
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte(family20))
+		case strings.Contains(r.URL.Path, "/api/s/22/"):
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte(family22))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"Not on this server"}`))
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithURL(&tmdb.KeyPool{}, srv.URL)
+	if err != nil {
+		t.Fatalf("NewClientWithURL failed: %v", err)
+	}
+
+	sources, err := client.ResolveSource(context.Background(), "6977", provider.Episode{TMDBID: 6977})
+	if err != nil {
+		t.Fatalf("ResolveSource failed: %v", err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("expected tiers from both families, got %d: %+v", len(sources), sources)
+	}
+
+	backends := map[string]bool{}
+	for _, src := range sources {
+		backends[src.Backend] = true
+	}
+	if !backends["Server 20"] || !backends["Server 22"] {
+		t.Errorf("expected Server 20 and Server 22 backends, got %v", backends)
 	}
 }
 

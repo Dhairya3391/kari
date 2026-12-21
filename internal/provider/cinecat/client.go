@@ -21,6 +21,7 @@ import (
 	"kari/internal/config"
 	"kari/internal/httpclient"
 	"kari/internal/provider"
+	"kari/internal/provider/aphrodite"
 	"kari/internal/provider/streambase"
 	"kari/internal/tmdb"
 )
@@ -52,12 +53,14 @@ type Client struct {
 	subsBase      string
 	siteBase      string
 	sourcesBase   string
+	// contentGate mints and signs the Aphrodite content edge's PoW session.
+	contentGate *aphrodite.Gate
 
 	// capGate caches the upstream cap.js block and Cloudflare rate limit. The
 	// ZCDN and sources lanes answer 401 until a browser solves their challenge
 	// and 429 while throttled; retrying them for every title only adds latency,
 	// so both lanes are skipped for a while after either response. Aphrodite
-	// and subtitles remain ungated.
+	// uses its own PoW session gate and subtitles remain ungated.
 	capMu         sync.Mutex
 	capBlockedTil time.Time
 }
@@ -97,16 +100,22 @@ func NewClientWithURLs(keyPool *tmdb.KeyPool, cdnBase, aphroditeBase, subsBase, 
 	if err != nil {
 		return nil, fmt.Errorf("cinecat streambase: %w", err)
 	}
-	return &Client{
+	httpClient := httpclient.NewWithUserAgent(config.DesktopUserAgent)
+	client := &Client{
 		base:          base,
-		httpClient:    httpclient.NewWithUserAgent(config.DesktopUserAgent),
+		httpClient:    httpClient,
 		gatedClient:   httpclient.NewNoRedirect(),
 		cdnBase:       strings.TrimRight(cdnBase, "/"),
 		aphroditeBase: strings.TrimRight(aphroditeBase, "/"),
 		subsBase:      strings.TrimRight(subsBase, "/"),
 		siteBase:      strings.TrimRight(siteBase, "/"),
 		sourcesBase:   strings.TrimRight(sourcesBase, "/"),
-	}, nil
+	}
+	client.contentGate, err = aphrodite.NewGate(httpClient, client.aphroditeBase, client.siteBase+"/")
+	if err != nil {
+		return nil, fmt.Errorf("cinecat aphrodite gate: %w", err)
+	}
+	return client, nil
 }
 
 // Alias implements provider.Presenter with the display name shown in the UI.

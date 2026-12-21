@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kari/internal/provider"
+	"kari/internal/provider/aphrodite/aphroditetest"
 	"kari/internal/tmdb"
 )
 
@@ -95,7 +96,7 @@ https://cdn.example.com/play/550/v3/index.m3u8
 		})
 	})
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(aphroditetest.New(t, mux))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
@@ -176,7 +177,7 @@ https://cdn.example.com/play/1396-s2e5/v1/index.m3u8
 		})
 	})
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(aphroditetest.New(t, mux))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
@@ -239,7 +240,7 @@ https://cdn.example.com/aphrodite/v2/index.m3u8
 		})
 	}
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(aphroditetest.New(t, mux))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
@@ -327,7 +328,7 @@ https://cdn.example.com/lane-a/v2/index.m3u8
 		w.WriteHeader(http.StatusNotFound)
 	})
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(aphroditetest.New(t, mux))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
@@ -438,7 +439,7 @@ https://cdn.example.com/aphrodite/v1.m3u8
 				http.NotFound(w, r)
 			})
 
-			srv := httptest.NewServer(mux)
+			srv := httptest.NewServer(aphroditetest.New(t, mux))
 			t.Cleanup(srv.Close)
 			client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
 			if err != nil {
@@ -565,7 +566,7 @@ func TestCinecatBuildingOrNotReady(t *testing.T) {
 		})
 	})
 
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(aphroditetest.New(t, mux))
 	t.Cleanup(srv.Close)
 
 	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)

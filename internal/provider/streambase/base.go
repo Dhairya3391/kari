@@ -40,10 +40,20 @@ type Base struct {
 
 // New validates that a key pool is available and constructs the base.
 func New(keyPool *tmdb.KeyPool) (*Base, error) {
+	return NewWithHTTPClient(keyPool, nil)
+}
+
+// NewWithHTTPClient constructs the base over a caller-supplied HTTP client so
+// a provider can share one transport (or a routed test client) between TMDB
+// lookups and its own upstream requests.
+func NewWithHTTPClient(keyPool *tmdb.KeyPool, hc *http.Client) (*Base, error) {
 	if keyPool == nil {
 		return nil, fmt.Errorf("tmdb key pool is required")
 	}
-	return &Base{httpClient: httpclient.New(), keyPool: keyPool, searcher: NewClient()}, nil
+	if hc == nil {
+		hc = httpclient.New()
+	}
+	return &Base{httpClient: hc, keyPool: keyPool, searcher: NewClient()}, nil
 }
 
 // newForTest builds a Base with injected search and HTTP clients so
@@ -455,6 +465,52 @@ func (b *Base) FetchEpisodes(ctx context.Context, series provider.SearchResult) 
 		return nil, provider.ErrNoEpisodes
 	}
 	return episodes, nil
+}
+
+type tmdbTitleDetails struct {
+	Title string `json:"title"`
+	Name  string `json:"name"`
+}
+
+// FetchTitle resolves a TMDB id to its display title (movie title or TV
+// name). Providers whose upstream pages are keyed by a title-derived slug use
+// it to resolve a bare TMDB id arriving from another provider's catalog.
+func (b *Base) FetchTitle(ctx context.Context, tmdbID int, mediaType string) (string, error) {
+	if tmdbID <= 0 {
+		return "", fmt.Errorf("invalid tmdb id %d", tmdbID)
+	}
+	kind := "tv"
+	if mediaType == provider.MediaTypeMovie {
+		kind = "movie"
+	}
+	var lastAuthErr error
+	for {
+		apiKey, err := b.keyPool.NextKey()
+		if err != nil {
+			if lastAuthErr != nil {
+				return "", fmt.Errorf("tmdb title auth failed after key rotation: %w", lastAuthErr)
+			}
+			return "", err
+		}
+		target := fmt.Sprintf("%s/%s/%d?api_key=%s", config.TMDBAPIBase, kind, tmdbID, url.QueryEscape(apiKey))
+		details, err := fetchTMDBJSON[tmdbTitleDetails](ctx, b, target)
+		if err == nil {
+			title := strings.TrimSpace(details.Title)
+			if kind == "tv" {
+				title = strings.TrimSpace(details.Name)
+			}
+			if title == "" {
+				return "", fmt.Errorf("tmdb title: empty title for %s/%d", kind, tmdbID)
+			}
+			return title, nil
+		}
+		if !isAuthError(err) {
+			return "", err
+		}
+		logging.Debug("tmdb title unauthorized, rotating key", "tmdbID", tmdbID, "err", err)
+		b.keyPool.MarkFailed(apiKey)
+		lastAuthErr = err
+	}
 }
 
 type tmdbTVDetails struct {

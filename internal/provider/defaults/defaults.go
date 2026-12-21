@@ -17,6 +17,7 @@ import (
 	"kari/internal/provider/famelack"
 	"kari/internal/provider/jellyfin"
 	"kari/internal/provider/kartoons"
+	"kari/internal/provider/kissbae"
 	"kari/internal/provider/miruro"
 	"kari/internal/provider/moviebox"
 	"kari/internal/provider/movysx"
@@ -115,6 +116,12 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "vumeto",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return vumeto.NewClient()
+		},
+	},
+	{
+		ID: "kissbae",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return kissbae.NewClient(d.KeyPool)
 		},
 	},
 	{

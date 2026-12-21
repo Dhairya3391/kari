@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"kari/internal/provider"
+	"kari/internal/provider/aphrodite"
+	"kari/internal/provider/aphrodite/aphroditetest"
 	"kari/internal/tmdb"
 )
 
@@ -50,7 +52,7 @@ func laneServer(t *testing.T) (*httptest.Server, map[string]string) {
 		mu      sync.Mutex
 		queries = map[string]string{}
 	)
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if referer := r.Header.Get("Referer"); referer != "https://vidora.ac/" {
 			t.Errorf("%s: Referer = %q", r.URL.Path, referer)
 		}
@@ -88,7 +90,7 @@ func laneServer(t *testing.T) (*httptest.Server, map[string]string) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
+	})))
 	t.Cleanup(server.Close)
 	return server, queries
 }
@@ -110,6 +112,10 @@ func newTestClient(t *testing.T, server *httptest.Server) *Client {
 		t.Fatalf("NewClientWithEndpoints: %v", err)
 	}
 	client.httpClient = routedClient(t, server)
+	client.contentGate, err = aphrodite.NewGate(client.httpClient, client.endpoints.Content, client.endpoints.Site+"/")
+	if err != nil {
+		t.Fatalf("NewGate: %v", err)
+	}
 	return client
 }
 
@@ -199,13 +205,13 @@ func TestResolveSourceTVUsesEpisodeCoordinates(t *testing.T) {
 // response is not surfaced. The edge reports found:true with a playable master
 // for unknown TMDB ids, but that master belongs to a different title.
 func TestResolveSourceRejectsAphroditePlaceholder(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/content/movie/1" {
 			http.NotFound(w, r)
 			return
 		}
 		writeJSON(w, `{"found":true,"url":"https://totallyacdn.cc/placeholder.m3u8?sign=z","type":"hls"}`)
-	}))
+	})))
 	t.Cleanup(server.Close)
 	client := newTestClient(t, server)
 
@@ -220,7 +226,7 @@ func TestResolveSourceRejectsAphroditePlaceholder(t *testing.T) {
 // playlists after solving its content challenge; without one the edge returns
 // a signed URL that plays ~64 seconds of "not available".
 func TestResolveSourceSkipsAphroditePlaceholder(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/content/movie/786892":
 			writeJSON(w, `{"found":true,"title":"Fixture","url":"https://totallyacdn.cc/master.m3u8?sign=a","type":"hls"}`)
@@ -237,7 +243,7 @@ func TestResolveSourceSkipsAphroditePlaceholder(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
+	})))
 	t.Cleanup(server.Close)
 	client := newTestClient(t, server)
 
@@ -250,13 +256,13 @@ func TestResolveSourceSkipsAphroditePlaceholder(t *testing.T) {
 // TestResolveSourceSurvivesOneLane proves a single answering lane is enough:
 // every other upstream 404s while Aphrodite still returns its row.
 func TestResolveSourceSurvivesOneLane(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/content/movie/786892" {
 			http.NotFound(w, r)
 			return
 		}
 		writeJSON(w, `{"found":true,"title":"Fixture","url":"https://totallyacdn.cc/only.m3u8?sign=a","type":"hls"}`)
-	}))
+	})))
 	t.Cleanup(server.Close)
 	client := newTestClient(t, server)
 
@@ -305,7 +311,7 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if status, ok := tt.statuses[r.URL.Path]; ok {
 					w.WriteHeader(status)
 					return
@@ -315,7 +321,7 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 					return
 				}
 				http.NotFound(w, r)
-			}))
+			})))
 			t.Cleanup(server.Close)
 			client := newTestClient(t, server)
 
@@ -352,7 +358,7 @@ func TestResolveSourceSoftLaneFailures(t *testing.T) {
 }
 
 func TestResolveSourceNoSources(t *testing.T) {
-	server := httptest.NewTLSServer(http.NotFoundHandler())
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.NotFoundHandler()))
 	t.Cleanup(server.Close)
 	client := newTestClient(t, server)
 
