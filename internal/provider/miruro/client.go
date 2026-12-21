@@ -202,13 +202,20 @@ func (c *Client) Search(ctx context.Context, query string, mode provider.Content
 		if it.seasonYear > 0 {
 			year = strconv.Itoa(it.seasonYear)
 		}
+		tmdbID := firstExternalIDInt(it.externalIDs, "tmdb_tv")
+		if mediaType == provider.MediaTypeMovie {
+			if id := firstExternalIDInt(it.externalIDs, "tmdb_movie"); id > 0 {
+				tmdbID = id
+			}
+		}
 		results = append(results, provider.SearchResult{
 			Title:     title,
 			ID:        anilistID,
 			Type:      provider.ModeAnime,
 			Year:      year,
 			MediaType: mediaType,
-			TMDBID:    firstExternalIDInt(it.externalIDs, "tmdb_tv"),
+			AniListID: firstExternalIDInt(it.externalIDs, "anilist"),
+			TMDBID:    tmdbID,
 			CoverURL:  it.coverURL,
 		})
 	}

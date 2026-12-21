@@ -160,8 +160,34 @@ func TestMiruroSearchKeepsAniListIDs(t *testing.T) {
 	if got.MediaType != provider.MediaTypeAnime {
 		t.Errorf("MediaType = %q, want anime", got.MediaType)
 	}
+	if got.AniListID != 20 {
+		t.Errorf("AniListID = %d, want 20", got.AniListID)
+	}
 	if got.CoverURL == "" {
 		t.Error("CoverURL must be stamped from the catalog")
+	}
+}
+
+func TestMiruroMovieUsesTMDBMovieID(t *testing.T) {
+	const fixture = `{"type":"data","nodes":[{"type":"data","data":[0]},{"type":"data","data":[{"items":1},[2],{"id":3,"external_ids":4,"title":7,"format":11,"cover_url":12},"SHOW",{"anilist":5,"tmdb_movie":6,"tmdb_tv":8},["17"],["55"],{"english":9,"romaji":10},["99"],"Your Name","Your Name","MOVIE","https://cover.example.com/x.jpg"]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, fixture)
+	}))
+	defer srv.Close()
+	c, err := NewClientWithBases(srv.URL, srv.URL+"/graphql")
+	if err != nil {
+		t.Fatalf("NewClientWithBases: %v", err)
+	}
+	results, err := c.Search(context.Background(), "your name", provider.ModeAnime)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("results = %d, want 1", len(results))
+	}
+	if results[0].MediaType != provider.MediaTypeMovie || results[0].TMDBID != 55 {
+		t.Fatalf("result = %+v, want movie with tmdb_movie id 55", results[0])
 	}
 }
 
@@ -309,6 +335,36 @@ func TestSubtitleFormatWinsOverExtension(t *testing.T) {
 	}
 	if got[0].Subtitles[0].Language != "en" || got[0].Subtitles[1].Language != "ja" {
 		t.Errorf("subtitle languages = %+v, want en and ja", got[0].Subtitles)
+	}
+}
+
+// TestServerSourcesResolveSubtitleLanguageFromLabel covers upstream's
+// nonstandard codes ("in", "ge", "fi" for Filipino): the label is the source
+// of truth when it names a curated language.
+func TestServerSourcesResolveSubtitleLanguageFromLabel(t *testing.T) {
+	pe := providerEntry{
+		name:  "sun",
+		track: "ssub",
+		servers: []serverEntry{{
+			server:  "Vid",
+			referer: "https://ultracloud.cc/",
+			streams: []streamEntry{{url: "https://cdn.example.com/master.m3u8", format: "hls"}},
+		}},
+		subtitles: []subtitleEntry{
+			{file: "https://cdn.example.com/a.vtt", format: "vtt", language: "fi", label: "Filipino (Philippines, Filipino - Filipino)"},
+			{file: "https://cdn.example.com/b.vtt", format: "vtt", language: "in", label: "Indonesian (Indonesia, Bahasa Indonesia - Indonesian)"},
+			{file: "https://cdn.example.com/c.vtt", format: "vtt", language: "ge", label: "German (Germany, Deutsch - German)"},
+		},
+	}
+	got := serverSources(pe)
+	if len(got) != 1 || len(got[0].Subtitles) != 3 {
+		t.Fatalf("sources/subtitles = %d/%v, want 1/3", len(got), got)
+	}
+	want := []string{"fil", "id", "de"}
+	for i, tag := range want {
+		if got[0].Subtitles[i].Language != tag {
+			t.Errorf("subtitle[%d].Language = %q, want %q", i, got[0].Subtitles[i].Language, tag)
+		}
 	}
 }
 

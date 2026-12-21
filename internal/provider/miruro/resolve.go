@@ -473,10 +473,10 @@ func serverSources(pe providerEntry) []provider.MediaSource {
 			if !subtitleFileAllowed(s) {
 				continue
 			}
-			tag := lang.Normalize(strings.TrimSpace(s.language))
-			if tag == "" {
-				tag = lang.FromLabel(s.label)
-			}
+			// Upstream language codes are ad-hoc ("in", "ma", "ge", "fi"
+			// for Filipino); the label names the real language, so let a
+			// curated label win over the code.
+			tag := lang.FromCodeOrLabel(strings.TrimSpace(s.language), strings.TrimSpace(s.label))
 			if tag == "" {
 				tag = "und"
 			}
