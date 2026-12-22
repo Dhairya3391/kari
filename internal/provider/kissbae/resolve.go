@@ -111,6 +111,8 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 	}
 
 	urls := embedURLs(payload)
+	var all []provider.MediaSource
+	seen := make(map[string]struct{})
 	var lastErr error
 	tried := false
 	for _, embedURL := range urls {
@@ -124,10 +126,24 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 			logging.Debug("kissbae embed failed", "host", embedHost(embedURL), "tmdb", tmdbID, "episode", epNum, "err", err)
 			continue
 		}
-		if len(sources) > 0 {
-			logging.Debug("kissbae resolved embed", "host", embedHost(embedURL), "tmdb", tmdbID, "episode", epNum, "sources", len(sources))
-			return sources, nil
+		if len(sources) == 0 {
+			continue
 		}
+		logging.Debug("kissbae resolved embed", "host", embedHost(embedURL), "tmdb", tmdbID, "episode", epNum, "sources", len(sources))
+		for _, source := range sources {
+			key := source.TransportIdentity()
+			if key == "" {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			all = append(all, source)
+		}
+	}
+	if len(all) > 0 {
+		return all, nil
 	}
 	if tried && lastErr != nil {
 		return nil, lastErr
@@ -591,6 +607,7 @@ func (c *Client) resolveVidzen(ctx context.Context, embedURL string, tmdbID int,
 	// Order favors servers observed to return direct rawUrl HLS/MP4.
 	servers := []string{"proxima", "earth", "hyperion", "mercury", "venus", "pluto", "saturn", "uranus", "mars", "neptune", "nebula", "jupiter"}
 	seen := make(map[string]struct{})
+	seenSubs := make(map[string]struct{})
 	var sources []provider.MediaSource
 	var subs []provider.SubtitleOption
 	for _, server := range servers {
@@ -655,12 +672,12 @@ func (c *Client) resolveVidzen(ctx context.Context, embedURL string, tmdbID int,
 				Backend: name,
 			})
 		}
-		if len(subs) == 0 {
-			subs = vidzenSubtitles(payload.Subtitles)
-		}
-		// One good server is enough; keep scanning only if we found nothing.
-		if len(sources) > 0 {
-			break
+		for _, sub := range vidzenSubtitles(payload.Subtitles) {
+			if _, dup := seenSubs[sub.URL+"|"+sub.Language]; dup {
+				continue
+			}
+			seenSubs[sub.URL+"|"+sub.Language] = struct{}{}
+			subs = append(subs, sub)
 		}
 	}
 	if len(sources) == 0 {
@@ -910,6 +927,8 @@ func (c *Client) resolveVidlux(ctx context.Context, embedURL string, tmdbID int,
 		kind = "tv"
 	}
 	servers := []string{"nebula", "astra", "spider", "dragon", "quasar", "vidfast", "star", "bolt", "quilox", "vidrock", "dubai", "magic", "vixsrc"}
+	var all []provider.MediaSource
+	seen := make(map[string]struct{})
 	for _, server := range servers {
 		params := url.Values{}
 		params.Set("id", strconv.Itoa(tmdbID))
@@ -942,12 +961,23 @@ func (c *Client) resolveVidlux(ctx context.Context, embedURL string, tmdbID int,
 				continue
 			}
 		}
-		sources := vidluxSources(payload, origin)
-		if len(sources) > 0 {
-			return sources, nil
+		for _, source := range vidluxSources(payload, origin) {
+			key := source.TransportIdentity()
+			if key == "" {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			all = append(all, source)
 		}
 	}
-	return nil, fmt.Errorf("kissbae vidlux: no streams: %w", provider.ErrNoSources)
+	if len(all) == 0 {
+		return nil, fmt.Errorf("kissbae vidlux: no streams: %w", provider.ErrNoSources)
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Height > all[j].Height })
+	return all, nil
 }
 
 func vidluxSources(payload vidluxResponse, origin string) []provider.MediaSource {

@@ -265,6 +265,8 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 	dub := handle.Category == provider.AudioDub
 	adLog.Debug("resolve start", "anilistID", anilistID, "episode", handle.Number, "dub", dub)
 
+	var all []provider.MediaSource
+	seen := make(map[string]struct{})
 	var lastErr error
 	for _, server := range []int{playbackServer, fallbackServer} {
 		input := map[string]any{
@@ -320,8 +322,21 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 			lastErr = fmt.Errorf("stream is not directly playable: %w", provider.ErrNoSources)
 			continue
 		}
+		for _, src := range sources {
+			key := src.TransportIdentity()
+			if key == "" {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			all = append(all, src)
+		}
 		adLog.Debug("resolve done", "anilistID", anilistID, "episode", handle.Number, "server", server, "subtitles", len(source.Subtitles))
-		return sources, nil
+	}
+	if len(all) > 0 {
+		return all, nil
 	}
 	if dub && (errors.Is(lastErr, provider.ErrNotFound) ||
 		errors.Is(lastErr, provider.ErrNoSources) ||

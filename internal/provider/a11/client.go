@@ -228,8 +228,6 @@ func (c *Client) ResolveStream(
 					return ctx.Err()
 				}
 			}
-			// If target matched streams, don't fallback to subsequent target IDs
-			break
 		}
 	}
 

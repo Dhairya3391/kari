@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +144,39 @@ func TestA11ResolveStreamMovie(t *testing.T) {
 	}
 	if sources[0].URL != "https://young-hill-365c.bdegd.workers.dev/d/sample1" {
 		t.Errorf("unexpected URL: %s", sources[0].URL)
+	}
+}
+
+func TestA11ResolveStreamCollectsAllTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/movie/155" {
+			fmt.Fprint(w, `{"imdb_id": "tt0468569"}`)
+			return
+		}
+		url := "https://cdn.example/tmdb.mkv"
+		if strings.Contains(r.URL.Path, "tt0468569") {
+			url = "https://cdn.example/imdb.mkv"
+		}
+		fmt.Fprintf(w, `{"streams":[{"name":"111477","title":"Movie.1080p.WEB-DL.mkv","url":%q}]}`, url)
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"dummy-key"}), srv.URL, srv.URL, srv.Client())
+	if err != nil {
+		t.Fatalf("NewClientWithURLs failed: %v", err)
+	}
+	client.SetTMDBBaseURL(srv.URL)
+
+	sources, err := client.ResolveSource(context.Background(), "155", provider.Episode{TMDBID: 155})
+	if err != nil {
+		t.Fatalf("ResolveSource failed: %v", err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("sources = %+v, want streams from both target IDs", sources)
+	}
+	if sources[0].URL != "https://cdn.example/imdb.mkv" || sources[1].URL != "https://cdn.example/tmdb.mkv" {
+		t.Fatalf("URLs = %q, %q", sources[0].URL, sources[1].URL)
 	}
 }
 

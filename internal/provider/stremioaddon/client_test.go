@@ -269,7 +269,7 @@ func TestSearchFindsTitlesForDataOnlyAddon(t *testing.T) {
 		switch r.URL.Path {
 		case "/manifest.json":
 			fmt.Fprint(w, `{"name":"Stream Only","types":["movie"],"resources":["stream"]}`)
-		case "/stream/movie/99.json":
+		case "/stream/movie/99.json", "/stream/movie/tmdb%3A99.json", "/stream/movie/tmdb:99.json":
 			fmt.Fprint(w, `{"streams":[{"name":"1080p","url":"https://cdn.example/dataonly.mkv"}]}`)
 		default:
 			t.Errorf("unexpected request path %q", r.URL.Path)
@@ -606,6 +606,38 @@ func TestMediaSourcesStreamFields(t *testing.T) {
 	}
 	if source.Subtitles[1].Language != "hi" || source.Subtitles[1].Default {
 		t.Fatalf("second subtitle = %+v, want non-default Hindi track", source.Subtitles[1])
+	}
+}
+
+func TestResolveSourceCollectsAllIDs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/manifest.json":
+			fmt.Fprint(w, `{"name":"Multi ID Addon","types":["movie"],"resources":["stream"]}`)
+		case "/stream/movie/12.json":
+			fmt.Fprint(w, `{"streams":[{"name":"1080p","url":"https://cdn.example/raw.mkv"}]}`)
+		case "/stream/movie/tmdb%3A12.json", "/stream/movie/tmdb:12.json":
+			fmt.Fprint(w, `{"streams":[{"name":"1080p","url":"https://cdn.example/raw.mkv"},{"name":"720p","url":"https://cdn.example/tmdb.mkv"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClientWithHTTP(context.Background(), server.URL+"/manifest.json", tmdb.NewKeyPool(nil), server.Client())
+	if err != nil {
+		t.Fatalf("NewClientWithHTTP() error = %v", err)
+	}
+	sources, err := client.ResolveSource(context.Background(), "12", provider.Episode{TMDBID: 12})
+	if err != nil {
+		t.Fatalf("ResolveSource() error = %v", err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("ResolveSource() = %+v, want deduped sources from both IDs", sources)
+	}
+	if sources[0].URL != "https://cdn.example/raw.mkv" || sources[1].URL != "https://cdn.example/tmdb.mkv" {
+		t.Fatalf("source URLs = %q, %q", sources[0].URL, sources[1].URL)
 	}
 }
 

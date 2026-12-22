@@ -334,6 +334,56 @@ func TestResolveSource(t *testing.T) {
 	}
 }
 
+func TestResolveSourceReturnsAllServers(t *testing.T) {
+	var calls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\n1080.m3u8\n")
+	})
+	mux.HandleFunc("/_serverFn/"+fnPlayback, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := decodeServerFnPayload(r.URL.Query().Get("payload")); err != nil {
+			t.Errorf("payload did not decode: %v", err)
+		}
+		n := calls.Add(1)
+		response := map[string]any{
+			"ok": true,
+			"data": map[string]any{
+				"streamUrl": fmt.Sprintf("https://cdn.example/server%d.m3u8", n),
+				"audios":    []any{"sub"},
+			},
+		}
+		body, err := encodeServerFnResponse(response)
+		if err != nil {
+			t.Fatalf("encode response: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := NewClientWithBase(srv.URL)
+	if err != nil {
+		t.Fatalf("NewClientWithBase: %v", err)
+	}
+	c.http = fixtureClient(srv)
+
+	sources, err := c.ResolveSource(context.Background(), "21", provider.Episode{
+		ID:      episodeHandle(21, provider.AudioSub, 1),
+		Episode: 1,
+		Audio:   provider.AudioSub,
+	})
+	if err != nil {
+		t.Fatalf("ResolveSource: %v", err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("sources = %+v, want streams from both servers", sources)
+	}
+	if sources[0].URL != "https://cdn.example/server1.m3u8" || sources[1].URL != "https://cdn.example/server2.m3u8" {
+		t.Fatalf("URLs = %q, %q", sources[0].URL, sources[1].URL)
+	}
+}
+
 func TestResolveSourceDubUnavailable(t *testing.T) {
 	response := map[string]any{
 		"ok": true,

@@ -75,7 +75,7 @@ func TestMetadata(t *testing.T) {
 	}
 }
 
-func TestResolveTVVidozenFirst(t *testing.T) {
+func TestResolveTVCollectsAllEmbeds(t *testing.T) {
 	const vidozenEmbed = "https://vidozen.xyz/e/dead-end-job-2026-episode-2/"
 	var searchQuery string
 	c, tr := newTestClient(t, map[string]routeFunc{
@@ -98,14 +98,20 @@ func TestResolveTVVidozenFirst(t *testing.T) {
 				`{"label":"English","lang":"en","src":"https://v.vidozen.xyz/s/en.vtt","default":true},` +
 				`{"label":"Spanish","lang":"es","src":"https://v.vidozen.xyz/s/es.vtt","default":false}]};</script></html>`
 		},
+		"vidbolt.pro/embed/tv/289517/1/2": func(r *http.Request) (int, string) {
+			return 200, `<script>window.__vbTok="tok";</script>`
+		},
+		"vidbolt.pro/api/resolve": func(r *http.Request) (int, string) {
+			return 200, `{"stream":{"sources":[{"url":"https://api.vidbolt.cymru/d/tv.m3u8","kind":"hls","quality":"Auto"}]}}`
+		},
 	})
 
 	sources, err := c.ResolveSource(context.Background(), "289517", provider.Episode{Season: 1, Episode: 2, TMDBID: 289517})
 	if err != nil {
 		t.Fatalf("ResolveSource: %v", err)
 	}
-	if len(sources) != 1 {
-		t.Fatalf("sources = %d, want 1", len(sources))
+	if len(sources) != 2 {
+		t.Fatalf("sources = %d, want both embeds", len(sources))
 	}
 	src := sources[0]
 	if src.URL != "https://v.vidozen.xyz/p/master.m3u8" || src.Type != provider.SourceTypeHLS {
@@ -120,11 +126,14 @@ func TestResolveTVVidozenFirst(t *testing.T) {
 	if src.Subtitles[0].Language != "en" || !src.Subtitles[0].Default || src.Subtitles[1].Language != "es" {
 		t.Errorf("subtitles = %+v", src.Subtitles)
 	}
+	if sources[1].URL != "https://api.vidbolt.cymru/d/tv.m3u8" || sources[1].Backend != "VidBolt" {
+		t.Errorf("second source = %+v", sources[1])
+	}
 	if searchQuery != "Dead-End Job" {
 		t.Errorf("search query = %q", searchQuery)
 	}
-	if tr.count("vidbolt.pro/embed/tv/289517/1/2") != 0 {
-		t.Error("vidbolt must not run when vidozen succeeds")
+	if got := tr.count("vidbolt.pro/embed/tv/289517/1/2"); got != 1 {
+		t.Errorf("vidbolt embed calls = %d, want 1", got)
 	}
 }
 
@@ -327,10 +336,14 @@ func TestResolveVidzen(t *testing.T) {
 			if q.Get("token") != "jwt123" || q.Get("type") != "tv" || q.Get("id") != "256726" || q.Get("season") != "1" || q.Get("episode") != "1" {
 				t.Errorf("vidzen query = %s", r.URL.RawQuery)
 			}
-			if q.Get("server") != "proxima" {
+			switch q.Get("server") {
+			case "proxima":
+				return 200, `{"provider":"proxima","sources":[{"rawUrl":"https://cdn.example/hls/master.m3u8","type":"hls","quality":"1080p","dub":"English","label":"English"}],"subtitles":[{"url":"https://sub.example/en.vtt","language":"en","label":"English"}]}`
+			case "earth":
+				return 200, `{"provider":"earth","sources":[{"rawUrl":"https://cdn.example/hls/720.mp4","type":"mp4","quality":"720p","dub":"Japanese"}],"subtitles":[{"url":"https://sub.example/ja.vtt","language":"ja","label":"Japanese"}]}`
+			default:
 				return 200, `{"provider":"` + q.Get("server") + `","sources":[]}`
 			}
-			return 200, `{"provider":"proxima","sources":[{"rawUrl":"https://cdn.example/hls/master.m3u8","type":"hls","quality":"1080p","dub":"English","label":"English"}],"subtitles":[{"url":"https://sub.example/en.vtt","language":"en","label":"English"}]}`
 		},
 	})
 
@@ -338,7 +351,7 @@ func TestResolveVidzen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveSource: %v", err)
 	}
-	if len(sources) != 1 {
+	if len(sources) != 2 {
 		t.Fatalf("sources = %+v", sources)
 	}
 	src := sources[0]
@@ -348,8 +361,13 @@ func TestResolveVidzen(t *testing.T) {
 	if src.Backend != "VidZen English" {
 		t.Fatalf("backend = %q", src.Backend)
 	}
-	if len(src.Subtitles) != 1 || src.Subtitles[0].URL != "https://sub.example/en.vtt" || src.Subtitles[0].Language != "en" {
+	if len(src.Subtitles) != 2 || src.Subtitles[0].URL != "https://sub.example/en.vtt" || src.Subtitles[0].Language != "en" ||
+		src.Subtitles[1].URL != "https://sub.example/ja.vtt" || src.Subtitles[1].Language != "ja" {
 		t.Fatalf("subs = %+v", src.Subtitles)
+	}
+	second := sources[1]
+	if second.URL != "https://cdn.example/hls/720.mp4" || second.Height != 720 || second.Backend != "VidZen Japanese" {
+		t.Fatalf("second source = %+v", second)
 	}
 }
 
@@ -445,24 +463,31 @@ func TestResolveVidlux(t *testing.T) {
 			}
 			return 200, `{"encrypted":true,"data":"` + enc + `"}`
 		},
+		"vidlux.xyz/api/extract/astra": func(r *http.Request) (int, string) {
+			return 200, `{"server":"astra","streams":[{"file":"https://cdn.example/astra.m3u8","type":"hls","quality":"720p"}],"captions":[]}`
+		},
 	})
 
 	sources, err := c.ResolveSource(context.Background(), "550", provider.Episode{TMDBID: 550})
 	if err != nil {
 		t.Fatalf("ResolveSource: %v", err)
 	}
-	if len(sources) != 1 {
+	if len(sources) != 2 {
 		t.Fatalf("sources = %+v", sources)
 	}
-	src := sources[0]
-	if !strings.HasPrefix(src.URL, "https://vidlux.xyz/api/vixsrc-proxy?") {
-		t.Fatalf("url = %q", src.URL)
+	byBackend := make(map[string]provider.MediaSource, len(sources))
+	for _, source := range sources {
+		byBackend[source.Backend] = source
 	}
-	if src.Backend != "VidLux nebula" {
-		t.Fatalf("backend = %q", src.Backend)
+	src, ok := byBackend["VidLux nebula"]
+	if !ok || !strings.HasPrefix(src.URL, "https://vidlux.xyz/api/vixsrc-proxy?") {
+		t.Fatalf("nebula source = %+v, %v", src, ok)
 	}
 	if len(src.Subtitles) != 1 || src.Subtitles[0].Language != "en" {
 		t.Fatalf("subs = %+v", src.Subtitles)
+	}
+	if astra, ok := byBackend["VidLux astra"]; !ok || astra.URL != "https://cdn.example/astra.m3u8" {
+		t.Fatalf("astra source = %+v, %v", astra, ok)
 	}
 }
 

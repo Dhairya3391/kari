@@ -876,8 +876,8 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 		}
 		ids = append(ids, "tmdb:"+strconv.Itoa(tmdbID))
 	}
-	var items []streamItem
-	resolvedID := id
+	var all []provider.MediaSource
+	seen := make(map[string]struct{})
 	for _, targetID := range ids {
 		if kind == "series" {
 			targetID += ":" + strconv.Itoa(season) + ":" + strconv.Itoa(episodeNumber)
@@ -908,21 +908,30 @@ func (c *Client) ResolveSource(ctx context.Context, mediaID string, episode prov
 		} else {
 			err = readErr
 		}
-		if err == nil && len(payload.Streams) > 0 {
-			items = payload.Streams
-			resolvedID = targetID
-			break
+		if err != nil || len(payload.Streams) == 0 {
+			continue
+		}
+		sources := c.probeSources(ctx, mediaSources(payload.Streams))
+		c.mergeSubtitles(ctx, kind, targetID, payload.Streams, sources)
+		for _, source := range sources {
+			key := source.TransportIdentity()
+			if key == "" {
+				continue
+			}
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			all = append(all, source)
 		}
 	}
-	sources := c.probeSources(ctx, mediaSources(items))
-	c.mergeSubtitles(ctx, kind, resolvedID, items, sources)
-	if len(sources) == 0 {
+	if len(all) == 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("resolve addon streams: %w", err)
 		}
 		return nil, provider.ErrNoSources
 	}
-	return sources, nil
+	return all, nil
 }
 
 // ResolveStream implements provider.StreamingProvider. The addon exposes a
