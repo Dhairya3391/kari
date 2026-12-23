@@ -75,10 +75,9 @@ jobs:
         run: CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -buildmode=pie ./cmd/kari
 
       - name: Staticcheck
-        uses: dominikh/staticcheck-action@v1.4.1
-        with:
-          version: "latest"
-          install-go: false
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@latest
+          staticcheck ./...
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
