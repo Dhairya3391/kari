@@ -15,6 +15,7 @@ import (
 	"kari/internal/provider/cinejoy"
 	"kari/internal/provider/cno"
 	"kari/internal/provider/famelack"
+	"kari/internal/provider/flystream"
 	"kari/internal/provider/jellyfin"
 	"kari/internal/provider/kartoons"
 	"kari/internal/provider/kissbae"
@@ -179,6 +180,12 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "way2movies",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return way2movies.NewClient(d.KeyPool)
+		},
+	},
+	{
+		ID: "flystream",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return flystream.NewClient(d.KeyPool)
 		},
 	},
 }

@@ -432,7 +432,7 @@ var (
 ```bash
 test -z "$(gofmt -l .)" && \
 test -z "$(goimports -l .)" && \
-go vet ./... && go build ./... && staticcheck ./... && golangci-lint run ./... && go test ./...
+go vet ./... && go build ./... && staticcheck ./... && golangci-lint run --allow-parallel-runners ./... && go test ./...
 ```
 
 - Tests live beside the subject (`foo_test.go`), use table-driven cases for

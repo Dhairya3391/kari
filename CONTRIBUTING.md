@@ -23,7 +23,7 @@ you edited:
 ```bash
 test -z "$(gofmt -l .)" && \
 test -z "$(goimports -l .)" && \
-go vet ./... && go build ./... && staticcheck ./... && golangci-lint run ./... && go test ./...
+go vet ./... && go build ./... && staticcheck ./... && golangci-lint run --allow-parallel-runners ./... && go test ./...
 ```
 
 CI additionally runs the tests with the race detector and builds the Android

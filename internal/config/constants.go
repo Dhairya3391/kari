@@ -124,6 +124,13 @@ const (
 	// title to the slug used by watch pages, which list the embed servers.
 	KissBaeBase = "https://kissbae.com"
 
+	// FlyStreamBase is the FlyStream web application (https://flystream.net).
+	// Its /api/streams endpoint resolves a TMDB title to direct HLS streams,
+	// but sits behind an Anubis/DDoS-Guard challenge that plain HTTP clients
+	// cannot pass; the provider reports a 403 or HTML challenge as
+	// provider.ErrBlocked.
+	FlyStreamBase = "https://flystream.net"
+
 	// VidGoldPlayerBase is the embed player origin VidGold uses. The player
 	// cascades over seven internal stream lanes (Aurum, Sovereign, Bullion,
 	// Ingot, Nugget, Doubloon, Gilt).

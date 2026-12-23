@@ -47,7 +47,7 @@ vet, build, both linters, and tests must all pass:
 ```sh
 test -z "$(gofmt -l .)" && \
 test -z "$(goimports -l .)" && \
-go vet ./... && go build ./... && staticcheck ./... && golangci-lint run ./... && go test ./...
+go vet ./... && go build ./... && staticcheck ./... && golangci-lint run --allow-parallel-runners ./... && go test ./...
 ```
 
 `gofmt` and `goimports` are formatting gates (the `test -z` assertions fail
