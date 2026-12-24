@@ -66,7 +66,7 @@ Type a query, press `Space`, pick a result, press `Enter` to play. `Tab` switche
 | **Discord presence** | Optional, local only |
 | **Self-update** | `kari -u` |
 
-Players: mpv, IINA, VLC, MPV Android, MX Player. Capability matrix in [docs/PLAYERS.md](docs/PLAYERS.md).
+Players: mpv, IINA, VLC, MPV Android, MX Player, VLC Android. Capability matrix in [docs/PLAYERS.md](docs/PLAYERS.md).
 Providers per mode: [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
 To add an add-on, open Settings with `s`, choose **Add-ons**, then **Add Stremio addon manifest**. You can paste a bare addon URL (Kari appends `/manifest.json`) or the full manifest URL including its configuration query string. Kari fetches the HTTP(S) manifest and accepts any reachable HTTP addon; no playback probe is required. Addons that only expose YouTube, torrent, or external-app links are saved but produce no playable streams — Kari needs a direct HTTP stream URL.

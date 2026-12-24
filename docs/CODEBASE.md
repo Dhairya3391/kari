@@ -41,7 +41,7 @@ internal/
   model/             playback aggregates shared across layers (ResolvedMedia…)
   player/            external players. One file per playback paradigm:
                      mpv.go (desktop process+IPC), players_desktop.go
-                     (vlc/iina launchers), android trio (intents, no IPC),
+                     (vlc/iina launchers), android players (intents, no IPC),
                      ipc*.go (mpv JSON IPC), registry + per-platform
                      register_*.go
   downloader/        aria2c / ytdlp download engines

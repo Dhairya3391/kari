@@ -17,12 +17,14 @@ import (
 )
 
 const (
-	androidStartupTimeout  = 5000 * time.Millisecond
-	mxPlayerPackageDefault = "com.mxtech.videoplayer.ad"
-	mxPlayerPackageEnv     = "KARI_MX_PLAYER_PACKAGE"
-	mpvAndroidDefault      = "is.xyz.mpv"
-	mpvAndroidPackageEnv   = "KARI_MPV_ANDROID_PACKAGE"
-	sharedSubtitleDir      = "/storage/emulated/0/Download/kari"
+	androidStartupTimeout    = 5000 * time.Millisecond
+	mxPlayerPackageDefault   = "com.mxtech.videoplayer.ad"
+	mxPlayerPackageEnv       = "KARI_MX_PLAYER_PACKAGE"
+	mpvAndroidDefault        = "is.xyz.mpv"
+	mpvAndroidPackageEnv     = "KARI_MPV_ANDROID_PACKAGE"
+	vlcAndroidPackageDefault = "org.videolan.vlc"
+	vlcAndroidPackageEnv     = "KARI_VLC_ANDROID_PACKAGE"
+	sharedSubtitleDir        = "/storage/emulated/0/Download/kari"
 )
 
 func mpvAndroidPackageName() string {
@@ -37,6 +39,13 @@ func mxPlayerPackageName() string {
 		return pkg
 	}
 	return mxPlayerPackageDefault
+}
+
+func vlcAndroidPackageName() string {
+	if pkg := strings.TrimSpace(os.Getenv(vlcAndroidPackageEnv)); pkg != "" {
+		return pkg
+	}
+	return vlcAndroidPackageDefault
 }
 
 func mpvAndroidConfigDir() string {
