@@ -269,9 +269,23 @@ func (c *Client) fetchAphrodite(ctx context.Context, coords coordinates) ([]prov
 		logging.Debug("vidora aphrodite served a placeholder playlist", "tmdb", coords.tmdbID)
 		return nil, provider.ErrNoSources
 	}
-	return []provider.MediaSource{
-		c.newSource(playlist, "Auto ("+backendAphrodite+")", backendAphrodite, provider.SourceTypeHLS, 0),
-	}, nil
+	source := c.newSource(playlist, "Auto ("+backendAphrodite+")", backendAphrodite, provider.SourceTypeHLS, 0)
+	// The CDN serves its master, variant, and segment files to requests that
+	// carry its own origin as Referer and answers 404 to the Vidora site
+	// Referer. The signed content lookup above still needs the site origin.
+	source.Referer = originOf(playlist)
+	return []provider.MediaSource{source}, nil
+}
+
+// originOf returns the scheme and host of target with a trailing slash, so it
+// can be used as a Referer for the host's own files. An unparsable target
+// yields an empty Referer, which the CDN also accepts.
+func originOf(target string) string {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/"
 }
 
 // isPlaceholderPlaylist reports whether an Aphrodite master resolves to the
@@ -393,6 +407,11 @@ func (c *Client) fetchPrism(ctx context.Context, coords coordinates) ([]provider
 			sourceType = kit.NormalizeSourceKind(playlist)
 		}
 		source := c.newSource(playlist, quality, backend, sourceType, height)
+		// Only Vidora's lane hosts require the site Referer. Direct CDN tracks
+		// (such as the Lyra mp4 files) answer 429 to a foreign Referer.
+		if !hlsLolHost(playlist) {
+			source.Referer = ""
+		}
 		// Prism advertises one row per audio track at the same resolution, so
 		// the language is what tells otherwise identical rows apart.
 		source.AudioLabel = strings.TrimSpace(track.Lang)
@@ -467,6 +486,16 @@ func (c *Client) streamTarget(path string, coords coordinates) string {
 		params.Set("episodeId", strconv.Itoa(coords.episode))
 	}
 	return fmt.Sprintf("%s/%s?%s", c.endpoints.Stream, path, params.Encode())
+}
+
+// hlsLolHost reports whether target is served by one of Vidora's lane hosts.
+func hlsLolHost(target string) bool {
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "hls.lol" || strings.HasSuffix(host, ".hls.lol")
 }
 
 // newSource builds a directly playable row tagged with its backend.

@@ -155,9 +155,17 @@ func TestResolveSourceMovie(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %s source in %+v", backend, sources)
 		}
-		if source.Referer != "https://vidora.ac/" || source.UserAgent == "" {
-			t.Fatalf("%s missing hotlink headers: %+v", backend, source)
+		if source.UserAgent == "" {
+			t.Fatalf("%s missing user agent: %+v", backend, source)
 		}
+	}
+	// The Aphrodite master lives on the CDN, which rejects the Vidora site
+	// Referer on its segment files; the Prism row stays on hls.lol and keeps it.
+	if ref := got[backendAphrodite].Referer; ref != "https://totallyacdn.cc/" {
+		t.Fatalf("aphrodite Referer = %q, want the CDN origin", ref)
+	}
+	if ref := got["Prism"].Referer; ref != "https://vidora.ac/" {
+		t.Fatalf("prism Referer = %q, want the site origin", ref)
 	}
 
 	prism := got["Prism"]
@@ -172,6 +180,31 @@ func TestResolveSourceMovie(t *testing.T) {
 	}
 	if len(sources[0].Subtitles) != 2 {
 		t.Fatalf("expected two deduped subtitle languages, got %+v", sources[0].Subtitles)
+	}
+}
+
+// TestResolveSourcePrismDirectCDNOmitsReferer proves direct CDN tracks are
+// played without Vidora's Referer: the Lyra host answers 429 to it.
+func TestResolveSourcePrismDirectCDNOmitsReferer(t *testing.T) {
+	server := httptest.NewTLSServer(aphroditetest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mbox" {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, `{"server":"Lyra","tracks":[{"url":"https://bcdnt.hakunaymatata.com/mlsbd/a.mp4?sign=x&t=1","kind":"mp4","quality":"1080p","lang":"Hindi","mode":"dub"}]}`)
+	})))
+	t.Cleanup(server.Close)
+	client := newTestClient(t, server)
+
+	sources, err := client.ResolveSource(context.Background(), "786892", provider.Episode{})
+	if err != nil {
+		t.Fatalf("ResolveSource: %v", err)
+	}
+	if len(sources) != 1 || sources[0].Backend != "Lyra" {
+		t.Fatalf("expected one Lyra source, got %+v", sources)
+	}
+	if sources[0].Referer != "" {
+		t.Fatalf("direct CDN source Referer = %q, want empty", sources[0].Referer)
 	}
 }
 
