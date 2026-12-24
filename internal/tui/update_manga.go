@@ -300,6 +300,7 @@ func (m *modelImpl) onPagesDone(msg pagesDoneMsg) (tea.Model, tea.Cmd) {
 		m.reportReading(*m.selectedChapter)
 	}
 	m.readerRender = make(map[int]string)
+	m.readerInFlight = make(map[int]bool)
 	m.readerOpID = m.newOpID()
 	target := 0
 	if m.readerResumePage >= 0 && m.readerResumePage < len(m.pages) {
@@ -341,6 +342,9 @@ func (m *modelImpl) onFallbackDone(msg fallbackDoneMsg) (tea.Model, tea.Cmd) {
 	m.chapterIndex = msg.readable.Index
 	m.chapterList.Select(msg.readable.Index)
 	m.pages = msg.readable.Pages
+	m.readerRender = make(map[int]string)
+	m.readerInFlight = make(map[int]bool)
+	m.readerOpID = m.newOpID()
 	m.setStatus(statusSuccess, fmt.Sprintf("Reading via %s", m.registry.DisplayName(msg.readable.Series.Provider)))
 	m.pushView(viewReader)
 	if m.selectedChapter != nil {
@@ -355,6 +359,7 @@ func (m *modelImpl) clearReader() {
 	m.readerOpID = m.newOpID()
 	m.readerPage = 0
 	m.readerRender = make(map[int]string)
+	m.readerInFlight = make(map[int]bool)
 	m.readerCols = 0
 	m.readerRows = 0
 	m.readerUnavailable = false
@@ -399,6 +404,8 @@ func (m *modelImpl) gotoReaderPage(idx int) tea.Cmd {
 	cols, rows := m.readerDims()
 	if cols != m.readerCols || rows != m.readerRows {
 		m.readerRender = make(map[int]string)
+		m.readerInFlight = make(map[int]bool)
+		m.readerOpID = m.newOpID()
 		m.readerCols, m.readerRows = cols, rows
 	}
 	if _, cached := m.readerRender[idx]; cached {
@@ -406,7 +413,9 @@ func (m *modelImpl) gotoReaderPage(idx int) tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	for i := idx; i <= min(idx+readerPrefetch, len(m.pages)-1); i++ {
-		if _, ok := m.readerRender[i]; !ok {
+		_, rendered := m.readerRender[i]
+		if !rendered && !m.readerInFlight[i] {
+			m.readerInFlight[i] = true
 			cmds = append(cmds, m.readerPageCmd(m.readerOpID, i, cols, rows, m.width, m.height))
 		}
 	}
@@ -552,6 +561,7 @@ func (m *modelImpl) onReaderPage(msg readerPageMsg) (tea.Model, tea.Cmd) {
 	if msg.opID != m.readerOpID || msg.chapter != m.chapterIndex {
 		return m, nil
 	}
+	delete(m.readerInFlight, msg.index)
 	if msg.cols != m.readerCols || msg.rows != m.readerRows {
 		return m, nil
 	}
@@ -582,6 +592,11 @@ func (m *modelImpl) onReaderPage(msg readerPageMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.readerRender[msg.index] = msg.render
+	for idx := range m.readerRender {
+		if idx < m.readerPage-1 || idx > m.readerPage+readerPrefetch {
+			delete(m.readerRender, idx)
+		}
+	}
 	if msg.index == m.readerPage {
 		m.loading = false
 		m.loadingText = ""
@@ -589,8 +604,10 @@ func (m *modelImpl) onReaderPage(msg readerPageMsg) (tea.Model, tea.Cmd) {
 	}
 	// Keep the prefetch window full as pages land.
 	next := msg.index + 1
-	if next <= m.readerPage+readerPrefetch && next < len(m.pages) {
-		if _, ok := m.readerRender[next]; !ok {
+	if next >= m.readerPage && next <= m.readerPage+readerPrefetch && next < len(m.pages) {
+		_, rendered := m.readerRender[next]
+		if !rendered && !m.readerInFlight[next] {
+			m.readerInFlight[next] = true
 			return m, m.readerPageCmd(m.readerOpID, next, m.readerCols, m.readerRows, m.width, m.height)
 		}
 	}

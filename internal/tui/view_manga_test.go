@@ -11,16 +11,18 @@ import (
 	"kari/internal/history"
 	"kari/internal/model"
 	"kari/internal/provider"
+	"kari/internal/service"
 )
 
 // mangaTestModel builds a minimal model for chapter/reader render tests.
 func mangaTestModel() *modelImpl {
 	return &modelImpl{
-		registry:     &provider.Registry{},
-		width:        100,
-		height:       30,
-		chapterList:  list.New(nil, list.NewDefaultDelegate(), 80, 16),
-		readerRender: make(map[int]string),
+		registry:       &provider.Registry{},
+		width:          100,
+		height:         30,
+		chapterList:    list.New(nil, list.NewDefaultDelegate(), 80, 16),
+		readerRender:   make(map[int]string),
+		readerInFlight: make(map[int]bool),
 	}
 }
 
@@ -216,6 +218,143 @@ func TestGotoReaderPageCachedLastPageRecordsProgress(t *testing.T) {
 	}
 	if entry.MangaPage != len(m.pages) || entry.MangaPages != len(m.pages) {
 		t.Errorf("page = %d/%d, want %d/%d", entry.MangaPage, entry.MangaPages, len(m.pages), len(m.pages))
+	}
+}
+
+// readerTestModel builds a model on a chapter with n pages ready to read.
+func readerTestModel(n int) *modelImpl {
+	m := mangaTestModel()
+	m.imagesEnabled = true
+	m.selectedSeries = &provider.SearchResult{Title: "T", Provider: "stub"}
+	m.selectedChapter = &provider.MangaChapter{Number: "1"}
+	m.pages = make([]provider.MangaPage, n)
+	for i := range m.pages {
+		m.pages[i] = provider.MangaPage{URL: "u"}
+	}
+	m.readerCols, m.readerRows = m.readerDims()
+	m.readerOpID = m.newOpID()
+	return m
+}
+
+// TestGotoReaderPageSkipsInFlight pins dedupe: re-entering a page whose
+// renders have not landed must not schedule duplicate commands, and
+// flipping forward only schedules the newly exposed page.
+func TestGotoReaderPageSkipsInFlight(t *testing.T) {
+	m := readerTestModel(10)
+	if cmd := m.gotoReaderPage(0); cmd == nil {
+		t.Fatal("initial page should schedule renders")
+	}
+	for i := 0; i <= readerPrefetch; i++ {
+		if !m.readerInFlight[i] {
+			t.Errorf("page %d should be marked in flight", i)
+		}
+	}
+	if len(m.readerInFlight) != readerPrefetch+1 {
+		t.Fatalf("in-flight = %v, want pages 0..%d", m.readerInFlight, readerPrefetch)
+	}
+	if cmd := m.gotoReaderPage(0); cmd != nil {
+		t.Fatal("re-entering the same page must not duplicate in-flight renders")
+	}
+	if cmd := m.gotoReaderPage(1); cmd == nil {
+		t.Fatal("flipping forward should schedule the newly exposed page")
+	}
+	if len(m.readerInFlight) != readerPrefetch+2 {
+		t.Fatalf("in-flight = %v, want the new page added once", m.readerInFlight)
+	}
+}
+
+// TestOnReaderPageEvictsOutsideWindow pins the bounded reader cache:
+// pages behind the current page-1 or ahead of the prefetch window are
+// dropped, and in-flight marks clear on every result.
+func TestOnReaderPageEvictsOutsideWindow(t *testing.T) {
+	m := readerTestModel(10)
+	m.readerPage = 3
+	m.readerRender[1] = "old"
+	m.readerInFlight[3], m.readerInFlight[4], m.readerInFlight[9] = true, true, true
+
+	if _, _ = m.onReaderPage(readerPageMsg{
+		opID: m.readerOpID, chapter: m.chapterIndex, index: 4,
+		cols: m.readerCols, rows: m.readerRows, render: "p4",
+	}); m.readerRender[4] != "p4" {
+		t.Error("in-window page should be cached")
+	}
+	if m.readerInFlight[4] {
+		t.Error("landed page should leave in-flight set")
+	}
+	if _, ok := m.readerRender[1]; ok {
+		t.Error("page behind the window should be evicted")
+	}
+
+	for _, idx := range []int{0, 9} {
+		m.readerInFlight[idx] = true
+		_, _ = m.onReaderPage(readerPageMsg{
+			opID: m.readerOpID, chapter: m.chapterIndex, index: idx,
+			cols: m.readerCols, rows: m.readerRows, render: "stale",
+		})
+		if _, ok := m.readerRender[idx]; ok {
+			t.Errorf("out-of-window page %d should not be retained", idx)
+		}
+		if m.readerInFlight[idx] {
+			t.Errorf("out-of-window page %d should leave in-flight set", idx)
+		}
+	}
+}
+
+// TestOnFallbackDoneResetsReaderState pins the cross-source switch: new
+// pages and a possibly different chapter index must not let stale in-flight
+// marks or old-source renders from the previous page set block rendering.
+func TestOnFallbackDoneResetsReaderState(t *testing.T) {
+	m := readerTestModel(4)
+	m.pagesOpID = 7
+	m.chapterIndex = 0
+	oldOpID := m.readerOpID
+	m.readerRender[1] = "old-source"
+	m.readerInFlight[2], m.readerInFlight[3] = true, true
+
+	_, cmd := m.onFallbackDone(fallbackDoneMsg{
+		opID: 7,
+		readable: service.ReadableChapter{
+			Series: provider.SearchResult{Title: "T", Provider: "other"},
+			Chapters: []provider.MangaChapter{
+				{Number: "1"}, {Number: "2"},
+			},
+			Index: 1,
+			Pages: make([]provider.MangaPage, 3),
+		},
+	})
+	if cmd == nil {
+		t.Fatal("fallback should schedule reader renders")
+	}
+	if m.chapterIndex != 1 {
+		t.Fatalf("chapterIndex = %d, want 1", m.chapterIndex)
+	}
+	if m.readerOpID == oldOpID {
+		t.Error("fallback should bump readerOpID to discard old-source renders")
+	}
+	if _, ok := m.readerRender[1]; ok {
+		t.Error("fallback should drop the old page cache")
+	}
+	for i := 0; i <= readerPrefetch && i < len(m.pages); i++ {
+		if !m.readerInFlight[i] {
+			t.Errorf("page %d should be scheduled after fallback", i)
+		}
+	}
+	if len(m.readerInFlight) != readerPrefetch+1 {
+		t.Fatalf("in-flight = %v, want exactly pages 0..%d", m.readerInFlight, readerPrefetch)
+	}
+}
+
+// TestClearReaderResetsInFlight pins the chapter/view reset: a stale
+// in-flight mark must never block rendering in a later chapter.
+func TestClearReaderResetsInFlight(t *testing.T) {
+	m := readerTestModel(5)
+	_ = m.gotoReaderPage(0)
+	if len(m.readerInFlight) == 0 {
+		t.Fatal("expected pages in flight after gotoReaderPage")
+	}
+	m.clearReader()
+	if len(m.readerInFlight) != 0 || len(m.readerRender) != 0 {
+		t.Errorf("clearReader left state: inFlight=%v render=%v", m.readerInFlight, m.readerRender)
 	}
 }
 

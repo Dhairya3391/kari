@@ -169,6 +169,7 @@ func (m *modelImpl) goBackOne() bool {
 	if m.activeView == viewReader {
 		m.readerOpID = m.newOpID()
 		m.readerRender = make(map[int]string)
+		m.readerInFlight = make(map[int]bool)
 	}
 	prev := m.backStack[len(m.backStack)-1]
 	m.backStack = m.backStack[:len(m.backStack)-1]

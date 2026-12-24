@@ -684,6 +684,7 @@ type modelImpl struct {
 	readerPage        int
 	readerOpID        int
 	readerRender      map[int]string
+	readerInFlight    map[int]bool
 	readerCols        int
 	readerRows        int
 	readerUnavailable bool

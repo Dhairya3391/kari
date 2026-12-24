@@ -219,6 +219,7 @@ func NewModel(ctx context.Context, initialQuery string, registry *provider.Regis
 		spinner:         sp,
 		downloadBar:     downloadBar,
 		readerRender:    make(map[int]string),
+		readerInFlight:  make(map[int]bool),
 
 		keys:             defaultKeyMap(),
 		searchQuery:      strings.TrimSpace(initialQuery),
