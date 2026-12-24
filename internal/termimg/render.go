@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"strconv"
 )
 
@@ -294,6 +295,34 @@ func boxDownsample(img image.Image, w, h int) []avgColor {
 						sum.r += float64(im.Pix[pixOff+0])
 						sum.g += float64(im.Pix[pixOff+1])
 						sum.b += float64(im.Pix[pixOff+2])
+						n++
+					}
+				}
+				out[gy*w+gx] = sum.mean(n)
+			}
+		}
+	case *image.YCbCr:
+		for gy := range h {
+			y0 := src.Min.Y + gy*sh/h
+			y1 := src.Min.Y + (gy+1)*sh/h
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			for gx := range w {
+				x0 := src.Min.X + gx*sw/w
+				x1 := src.Min.X + (gx+1)*sw/w
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var sum avgColor
+				var n int
+				for y := y0; y < y1; y++ {
+					for x := x0; x < x1; x++ {
+						ci := im.COffset(x, y)
+						r, g, b := color.YCbCrToRGB(im.Y[(y-im.Rect.Min.Y)*im.YStride+x-im.Rect.Min.X], im.Cb[ci], im.Cr[ci])
+						sum.r += float64(r)
+						sum.g += float64(g)
+						sum.b += float64(b)
 						n++
 					}
 				}

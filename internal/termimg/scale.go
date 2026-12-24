@@ -153,6 +153,15 @@ func autocontrastPage(img image.Image) image.Image {
 				total++
 			}
 		}
+	case *image.YCbCr:
+		for y := b.Min.Y; y < b.Max.Y; y += 4 {
+			row := (y - im.Rect.Min.Y) * im.YStride
+			for x := b.Min.X; x < b.Max.X; x += 4 {
+				lum := uint32(im.Y[row+x-im.Rect.Min.X])
+				hist[lum*buckets/256]++
+				total++
+			}
+		}
 	default:
 		// Strided sampling: enough statistics at a fraction of the cost.
 		for y := b.Min.Y; y < b.Max.Y; y += 4 {
@@ -191,6 +200,10 @@ func autocontrastPage(img image.Image) image.Image {
 	loF := float64(lo) * 256 / buckets
 	hiF := float64(hi+1) * 256 / buckets
 	gain := 255 / (hiF - loF)
+	var lut [256]uint8
+	for i := range lut {
+		lut[i] = clamp8((float64(i) - loF) * gain)
+	}
 	out := image.NewRGBA(image.Rect(0, 0, sw, sh))
 
 	switch im := img.(type) {
@@ -201,14 +214,10 @@ func autocontrastPage(img image.Image) image.Image {
 			for x := range sw {
 				srcPixOff := srcRowOff + (b.Min.X+x-im.Rect.Min.X)*4
 				dstPixOff := dstRowOff + x*4
-				r := float64(im.Pix[srcPixOff+0])
-				g := float64(im.Pix[srcPixOff+1])
-				bl := float64(im.Pix[srcPixOff+2])
-				a := im.Pix[srcPixOff+3]
-				out.Pix[dstPixOff+0] = clamp8((r - loF) * gain)
-				out.Pix[dstPixOff+1] = clamp8((g - loF) * gain)
-				out.Pix[dstPixOff+2] = clamp8((bl - loF) * gain)
-				out.Pix[dstPixOff+3] = a
+				out.Pix[dstPixOff+0] = lut[im.Pix[srcPixOff+0]]
+				out.Pix[dstPixOff+1] = lut[im.Pix[srcPixOff+1]]
+				out.Pix[dstPixOff+2] = lut[im.Pix[srcPixOff+2]]
+				out.Pix[dstPixOff+3] = im.Pix[srcPixOff+3]
 			}
 		}
 	case *image.NRGBA:
@@ -218,23 +227,30 @@ func autocontrastPage(img image.Image) image.Image {
 			for x := range sw {
 				srcPixOff := srcRowOff + (b.Min.X+x-im.Rect.Min.X)*4
 				dstPixOff := dstRowOff + x*4
-				r := float64(im.Pix[srcPixOff+0])
-				g := float64(im.Pix[srcPixOff+1])
-				bl := float64(im.Pix[srcPixOff+2])
-				a := im.Pix[srcPixOff+3]
-				out.Pix[dstPixOff+0] = clamp8((r - loF) * gain)
-				out.Pix[dstPixOff+1] = clamp8((g - loF) * gain)
-				out.Pix[dstPixOff+2] = clamp8((bl - loF) * gain)
-				out.Pix[dstPixOff+3] = a
+				out.Pix[dstPixOff+0] = lut[im.Pix[srcPixOff+0]]
+				out.Pix[dstPixOff+1] = lut[im.Pix[srcPixOff+1]]
+				out.Pix[dstPixOff+2] = lut[im.Pix[srcPixOff+2]]
+				out.Pix[dstPixOff+3] = im.Pix[srcPixOff+3]
+			}
+		}
+	case *image.YCbCr:
+		for y := range sh {
+			sy := b.Min.Y + y
+			for x := range sw {
+				sx := b.Min.X + x
+				ci := im.COffset(sx, sy)
+				r, g, bl := color.YCbCrToRGB(im.Y[(sy-im.Rect.Min.Y)*im.YStride+sx-im.Rect.Min.X], im.Cb[ci], im.Cr[ci])
+				o := (y*sw + x) * 4
+				out.Pix[o], out.Pix[o+1], out.Pix[o+2], out.Pix[o+3] = lut[r], lut[g], lut[bl], 0xff
 			}
 		}
 	default:
 		for y := range sh {
 			for x := range sw {
 				r, g, bl, a := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-				out.Pix[(y*sw+x)*4+0] = clamp8((float64(r>>8) - loF) * gain)
-				out.Pix[(y*sw+x)*4+1] = clamp8((float64(g>>8) - loF) * gain)
-				out.Pix[(y*sw+x)*4+2] = clamp8((float64(bl>>8) - loF) * gain)
+				out.Pix[(y*sw+x)*4+0] = lut[r>>8]
+				out.Pix[(y*sw+x)*4+1] = lut[g>>8]
+				out.Pix[(y*sw+x)*4+2] = lut[bl>>8]
 				out.Pix[(y*sw+x)*4+3] = uint8(a >> 8)
 			}
 		}

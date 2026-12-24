@@ -393,3 +393,97 @@ func BenchmarkAutocontrastPage(b *testing.B) {
 		_ = autocontrastPage(img)
 	}
 }
+
+func TestAutocontrastYCbCr(t *testing.T) {
+	// Non-gray, y-varying colors on a non-zero origin so a wrong YStride,
+	// Rect offset, or chroma index changes the output.
+	ycc := image.NewYCbCr(image.Rect(2, 2, 18, 18), image.YCbCrSubsampleRatio420)
+	for y := ycc.Rect.Min.Y; y < ycc.Rect.Max.Y; y++ {
+		for x := ycc.Rect.Min.X; x < ycc.Rect.Max.X; x++ {
+			yv := uint8(50)
+			cb, cr := uint8(80), uint8(180)
+			if x >= ycc.Rect.Min.X+8 {
+				cb = 190
+			}
+			if y >= ycc.Rect.Min.Y+8 {
+				yv, cr = 200, 70
+			}
+			ycc.Y[(y-ycc.Rect.Min.Y)*ycc.YStride+x-ycc.Rect.Min.X] = yv
+			ci := ycc.COffset(x, y)
+			ycc.Cb[ci], ycc.Cr[ci] = cb, cr
+		}
+	}
+	out := autocontrastPage(ycc)
+	if _, ok := out.(*image.RGBA); !ok {
+		t.Fatalf("autocontrastPage returned %T, want *image.RGBA", out)
+	}
+	// Sampled Y values are 50 and 200: buckets 12 and 50, loF = 48, hiF = 204.
+	const loF, hiF = 48.0, 204.0
+	gain := 255 / (hiF - loF)
+	check := func(x, y int, yv, cb, cr uint8) {
+		t.Helper()
+		wr, wg, wb := color.YCbCrToRGB(yv, cb, cr)
+		want := [3]uint8{
+			clamp8((float64(wr) - loF) * gain),
+			clamp8((float64(wg) - loF) * gain),
+			clamp8((float64(wb) - loF) * gain),
+		}
+		r, g, b, _ := out.At(x, y).RGBA()
+		got := [3]uint8{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)}
+		if got != want {
+			t.Errorf("pixel (%d,%d) = %v, want %v", x, y, got, want)
+		}
+	}
+	check(2, 2, 50, 80, 180)
+	check(10, 2, 50, 190, 180)
+	check(2, 10, 200, 80, 70)
+	check(10, 10, 200, 190, 70)
+}
+
+func TestBoxDownsampleYCbCr(t *testing.T) {
+	src := image.NewYCbCr(image.Rect(0, 0, 16, 16), image.YCbCrSubsampleRatio420)
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			src.Y[y*src.YStride+x] = uint8(40 + (x*13+y*7)%180)
+			ci := src.COffset(x, y)
+			src.Cb[ci] = uint8(64 + (x/2*17)%120)
+			src.Cr[ci] = uint8(64 + (y/2*23)%120)
+		}
+	}
+	// A SubImage with an odd origin also exercises Rect-offset indexing.
+	ycc := src.SubImage(image.Rect(1, 3, 15, 13)).(*image.YCbCr)
+	rgba := image.NewRGBA(ycc.Rect)
+	for y := ycc.Rect.Min.Y; y < ycc.Rect.Max.Y; y++ {
+		for x := ycc.Rect.Min.X; x < ycc.Rect.Max.X; x++ {
+			yv := ycc.Y[(y-ycc.Rect.Min.Y)*ycc.YStride+x-ycc.Rect.Min.X]
+			ci := ycc.COffset(x, y)
+			r, g, b := color.YCbCrToRGB(yv, ycc.Cb[ci], ycc.Cr[ci])
+			rgba.SetRGBA(x, y, color.RGBA{r, g, b, 0xff})
+		}
+	}
+	const w, h = 7, 5
+	got := boxDownsample(ycc, w, h)
+	want := boxDownsample(rgba, w, h)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("cell %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func BenchmarkAutocontrastPageYCbCr(b *testing.B) {
+	img := image.NewYCbCr(image.Rect(0, 0, 1920, 1080), image.YCbCrSubsampleRatio420)
+	for y := 0; y < 1080; y++ {
+		for x := 0; x < 1920; x++ {
+			v := uint8(50 + (x+y)%150)
+			c := color.YCbCrModel.Convert(color.RGBA{v, v, v, 255}).(color.YCbCr)
+			img.Y[y*img.YStride+x] = c.Y
+			ci := img.COffset(x, y)
+			img.Cb[ci], img.Cr[ci] = c.Cb, c.Cr
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = autocontrastPage(img)
+	}
+}
