@@ -33,7 +33,7 @@ type PreviewData struct {
 	AudioTrack       string // e.g. "sub" or "dub" for controls bar
 	SubtitlesText    string // e.g. "English ✓"
 	SubtitleType     string // e.g. "soft subs", "hard subs", or ""
-	SubtitleProvider string // e.g. "Cinecat", "OpenSubtitles", or ""
+	SubtitleProvider string // e.g. "Catflix", "OpenSubtitles", or ""
 	ResumePosition   string // e.g. "13:08"
 	Completed        bool   // finished in history; the resume slot shows a badge
 	PosterBlock      string

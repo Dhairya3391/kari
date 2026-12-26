@@ -89,26 +89,29 @@ const (
 	// CinejoyAPIBase is Cinejoy's sealed resolution gateway. Every request is
 	// an HPKE-style ECDH + AES-GCM envelope (see internal/provider/cinejoy).
 	CinejoyAPIBase = "https://api2.wing.st"
-	// CinecatBase is the public web application for Cinecat (https://beta.cinecat.eu).
-	CinecatBase = "https://beta.cinecat.eu"
-	// CinecatReferer satisfies the hotlink protection on Cinecat stream requests.
-	CinecatReferer = "https://beta.cinecat.eu/"
-	// CinecatCDNBase is the current ZCDN edge for Cinecat's adaptive HLS lane.
-	// The site's /config.js picks any of zcdn1-3 on this workers.dev deployment;
-	// the former c3204a347 hosts were retired and now answer 429. The new edge
-	// (and the sources API) additionally require an x-cap-pass header obtained
-	// from a cap.js proof-of-work; without it these lanes answer 401. The
-	// Aphrodite lane below uses its own athenaxo PoW session gate.
-	CinecatCDNBase = "https://zcdn1.e6dd8d160-edge.workers.dev"
-	// CinecatSourcesAPIBase is Cinecat's multi-lane sources API. It lists the
+	// CatflixBase is the current Catflix web application (https://catflix.mov).
+	CatflixBase = "https://catflix.mov"
+	// CatflixReferer satisfies the hotlink protection on Catflix stream requests.
+	CatflixReferer = "https://catflix.mov/"
+	// CatflixCDNBase is the current ZCDN edge for Catflix's adaptive HLS lane.
+	// The site's /config.js picks any of zcdn1-3 on the cainbradylitq workers.dev
+	// deployment. ZCDN and the sources API below sit behind a cap.js proof-of-work
+	// (x-cap-pass).
+	CatflixCDNBase = "https://zcdn1.cainbradylitq.workers.dev"
+	// CatflixSourcesAPIBase is Catflix's multi-lane sources API. It lists the
 	// available streaming backends and resolves each one by TMDB coordinates.
-	CinecatSourcesAPIBase = "https://edge.cinecat.eu"
-	// CinecatAphroditeBase is Cinecat's self-hosted Aphrodite content lookup.
-	// It resolves a TMDB title straight to its HLS master on the totallyacdn.cc
-	// edge, independently of the ZCDN token API. Real masters require a signed
-	// X-Az session minted by solving the athenaxo proof-of-work gate.
-	CinecatAphroditeBase = "https://cdn.hls.lol"
-	CinecatSubsBase      = "https://sub.vdrk.site"
+	CatflixSourcesAPIBase = "https://edge.catflix.mov"
+	// CatflixCapKey is the public cap.js site key the Catflix player bundles
+	// for the ZCDN and sources API gates.
+	CatflixCapKey = "bf90841f73"
+	// CatflixCapHashwxWASMPath is the hashwx solver module path the Catflix
+	// player loads from its own site for the cap.js proof-of-work.
+	CatflixCapHashwxWASMPath = "/vendor/cap-hashwx.wasm?v=1"
+	// CatflixAphroditeBase is Catflix's self-hosted Aphrodite content lookup.
+	// It resolves a TMDB title straight to its HLS master on the totallyacdn.fun
+	// edge, independently of the ZCDN token API.
+	CatflixAphroditeBase = "https://cdn.hls.lol"
+	CatflixSubsBase      = "https://sub.vdrk.site"
 
 	// VumetoBase is the Vumeto web application (https://vumeto.live). Its
 	// /api catalog serves TMDB-keyed search, title, and season payloads for

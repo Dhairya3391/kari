@@ -493,9 +493,9 @@ func TestSubtitleServiceHierarchyMatchingOverOther(t *testing.T) {
 		t.Errorf("expected athena track, got resolver %q", track.Resolver)
 	}
 
-	// Case 2: active resolver has no subs (e.g. cinecat); must NOT borrow other providers' subs
+	// Case 2: active resolver has no subs (e.g. catflix); must NOT borrow other providers' subs
 	svc.cache = util.NewBoundedCache[model.SubtitleTrack](10)
-	_, err = svc.Fetch(context.Background(), media, "en", "cinecat")
+	_, err = svc.Fetch(context.Background(), media, "en", "catflix")
 	if err == nil {
 		t.Fatal("expected no subtitles error when active resolver has no subs and no OpenSubtitles configured")
 	}

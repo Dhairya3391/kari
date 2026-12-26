@@ -11,7 +11,7 @@ import (
 	"kari/internal/provider/anidream"
 	"kari/internal/provider/atsu"
 	"kari/internal/provider/bingr"
-	"kari/internal/provider/cinecat"
+	"kari/internal/provider/catflix"
 	"kari/internal/provider/cinejoy"
 	"kari/internal/provider/cno"
 	"kari/internal/provider/famelack"
@@ -71,9 +71,10 @@ var DefaultProviders = []provider.Descriptor{
 		},
 	},
 	{
-		ID: "cinecat",
+		ID:        "catflix",
+		LegacyIDs: []string{"cinecat"},
 		Factory: func(d provider.Deps) (provider.Provider, error) {
-			return cinecat.NewClient(d.KeyPool)
+			return catflix.NewClient(d.KeyPool)
 		},
 	},
 	{

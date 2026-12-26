@@ -11,8 +11,8 @@
 // resolve/dash/it endpoints are not queried: they cannot produce an address
 // mpv can open on its own.
 //
-// Every lane and subtitle request carries the Vidora site origin as its
-// Referer; the hls.lol hosts reject bare requests without it.
+// Every lane and subtitle request carries the Vidora site origin as Referer
+// and Origin; the hls.lol hosts reject bare requests without them.
 package vidora
 
 import (

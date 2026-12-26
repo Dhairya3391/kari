@@ -20,13 +20,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
+	"kari/internal/capjs"
 	"kari/internal/config"
 	"kari/internal/httpclient"
 	"kari/internal/provider"
 	"kari/internal/provider/streambase"
+	"kari/internal/timeouts"
 	"kari/internal/tmdb"
 )
 
@@ -45,16 +45,7 @@ type Client struct {
 	httpClient *http.Client
 	apiBase    string
 	playerBase string
-	capKey     string
-
-	// capMu serializes pass minting: a solve takes seconds, so concurrent
-	// resolves must share one in-flight solve instead of racing challenges.
-	capMu     sync.Mutex
-	pass      string
-	passUntil time.Time
-
-	wasmMu     sync.Mutex
-	hashwxWASM []byte
+	cap        *capjs.Solver
 }
 
 // NewClient constructs the Videasy provider with the shared TMDB search base
@@ -76,12 +67,17 @@ func NewClientWithURLs(keyPool *tmdb.KeyPool, apiBase, playerBase, capKey string
 	if err != nil {
 		return nil, fmt.Errorf("videasy streambase: %w", err)
 	}
+	httpClient := httpclient.NewWithUserAgent(config.DesktopUserAgent)
+	capSolver, err := capjs.New(httpClient, apiBase, capKey, playerBase, playerBase+"/", config.VideasyHashwxWASM, timeouts.VideasyCap)
+	if err != nil {
+		return nil, fmt.Errorf("videasy cap solver: %w", err)
+	}
 	return &Client{
 		base:       base,
-		httpClient: httpclient.NewWithUserAgent(config.DesktopUserAgent),
+		httpClient: httpClient,
 		apiBase:    apiBase,
 		playerBase: playerBase,
-		capKey:     capKey,
+		cap:        capSolver,
 	}, nil
 }
 

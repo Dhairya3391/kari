@@ -15,7 +15,7 @@ func TestDefaultRegistryIncludesNewProviders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDefaultRegistry: %v", err)
 	}
-	for _, name := range []string{"cno", "cinecat", "movysx", "moviebox", "a11", "vyla", "atsu", "famelack", "anidream", "pengu", "kartoons", "kissbae", "flystream"} {
+	for _, name := range []string{"cno", "catflix", "movysx", "moviebox", "a11", "vyla", "atsu", "famelack", "anidream", "pengu", "kartoons", "kissbae", "flystream"} {
 		p, ok := reg.ProviderByName(name)
 		if !ok || p == nil {
 			t.Errorf("expected provider %q in registry", name)

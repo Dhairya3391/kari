@@ -1,4 +1,4 @@
-package cinecat
+package catflix
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,17 +18,17 @@ import (
 	"kari/internal/tmdb"
 )
 
-func TestCinecatCapabilities(t *testing.T) {
+func TestCatflixCapabilities(t *testing.T) {
 	c, err := NewClient(tmdb.NewKeyPool([]string{"dummy-key"}))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 
-	if c.Alias() != "Cinecat" {
-		t.Errorf("Alias() = %q, want Cinecat", c.Alias())
+	if c.Alias() != "Catflix" {
+		t.Errorf("Alias() = %q, want Catflix", c.Alias())
 	}
-	if c.Name() != "cinecat" {
-		t.Errorf("Name() = %q, want cinecat", c.Name())
+	if c.Name() != "catflix" {
+		t.Errorf("Name() = %q, want catflix", c.Name())
 	}
 
 	for _, expectedMode := range []provider.ContentType{provider.ModeMovies, provider.ModeTV, provider.ModeCartoon} {
@@ -44,7 +45,7 @@ func TestCinecatCapabilities(t *testing.T) {
 	}
 }
 
-func TestCinecatResolveMovie(t *testing.T) {
+func TestCatflixResolveMovie(t *testing.T) {
 	var (
 		cdnCalled  bool
 		subsCalled bool
@@ -145,7 +146,7 @@ https://cdn.example.com/play/550/v3/index.m3u8
 	}
 }
 
-func TestCinecatResolveTVEpisode(t *testing.T) {
+func TestCatflixResolveTVEpisode(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -199,9 +200,9 @@ https://cdn.example.com/play/1396-s2e5/v1/index.m3u8
 	}
 }
 
-// TestCinecatResolveAphrodite proves the self-hosted Aphrodite content edge
+// TestCatflixResolveAphrodite proves the self-hosted Aphrodite content edge
 // resolves independently of ZCDN for both movies and TV episodes.
-func TestCinecatResolveAphrodite(t *testing.T) {
+func TestCatflixResolveAphrodite(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
 		// ZCDN unavailable; Aphrodite alone must resolve playback.
@@ -276,7 +277,7 @@ https://cdn.example.com/aphrodite/v2/index.m3u8
 	}
 }
 
-func TestCinecatResolveLanes(t *testing.T) {
+func TestCatflixResolveLanes(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
 		// ZCDN unavailable; lanes alone must still resolve playback.
@@ -505,14 +506,14 @@ func assertAphroditeOnly(t *testing.T, sources []provider.MediaSource) {
 	}
 }
 
-// TestCinecatLaneDeclaredQuality proves a single-rendition lane keeps its own
+// TestCatflixLaneDeclaredQuality proves a single-rendition lane keeps its own
 // quality label instead of collapsing into an identical "Auto (Lane)" row,
 // while a master ladder still exposes its tiers plus an adaptive row.
-func TestCinecatLaneDeclaredQuality(t *testing.T) {
-	c := &Client{siteBase: "https://beta.cinecat.eu"}
+func TestCatflixLaneDeclaredQuality(t *testing.T) {
+	c := &Client{siteBase: "https://catflix.mov"}
 
 	single := c.candidateSources(sourceCandidate{
-		URL:     "https://edge.cinecat.eu/hls/abc/master.m3u8",
+		URL:     "https://edge.catflix.mov/hls/abc/master.m3u8",
 		Backend: "Siamese",
 		Label:   "720p",
 	}, nil, nil)
@@ -527,7 +528,7 @@ func TestCinecatLaneDeclaredQuality(t *testing.T) {
 	}
 
 	uhd := c.candidateSources(sourceCandidate{
-		URL:     "https://edge.cinecat.eu/hls/uhd/master.m3u8",
+		URL:     "https://edge.catflix.mov/hls/uhd/master.m3u8",
 		Backend: "Siamese",
 		Label:   "2160p",
 	}, nil, nil)
@@ -536,7 +537,7 @@ func TestCinecatLaneDeclaredQuality(t *testing.T) {
 	}
 
 	undeclared := c.candidateSources(sourceCandidate{
-		URL:     "https://edge.cinecat.eu/hls/def/master.m3u8",
+		URL:     "https://edge.catflix.mov/hls/def/master.m3u8",
 		Backend: "Siamese",
 	}, nil, nil)
 	if len(undeclared) != 1 || undeclared[0].Quality != "Auto (Siamese)" {
@@ -544,10 +545,10 @@ func TestCinecatLaneDeclaredQuality(t *testing.T) {
 	}
 
 	master := c.candidateSources(sourceCandidate{
-		URL:     "https://edge.cinecat.eu/hls/ghi/master.m3u8",
+		URL:     "https://edge.catflix.mov/hls/ghi/master.m3u8",
 		Backend: "Siamese",
 		Label:   "720p",
-	}, []variantStream{{URL: "https://edge.cinecat.eu/hls/ghi/p0.m3u8", Quality: "1080p", Height: 1080}}, nil)
+	}, []variantStream{{URL: "https://edge.catflix.mov/hls/ghi/p0.m3u8", Quality: "1080p", Height: 1080}}, nil)
 	if len(master) != 2 {
 		t.Fatalf("master ladder produced %d sources, want tier + adaptive", len(master))
 	}
@@ -556,7 +557,59 @@ func TestCinecatLaneDeclaredQuality(t *testing.T) {
 	}
 }
 
-func TestCinecatBuildingOrNotReady(t *testing.T) {
+// TestCatflixDeadZcdnStaysBenign proves a crashing optional ZCDN lane does not
+// turn a miss from Aphrodite and the source lanes into a provider failure,
+// while a genuine source-lane outage still surfaces for the circuit breaker.
+func TestCatflixDeadZcdnStaysBenign(t *testing.T) {
+	tests := []struct {
+		name       string
+		laneStatus int
+		wantSick   bool
+	}{
+		{name: "dead zcdn only", laneStatus: http.StatusOK},
+		{name: "source lane outage", laneStatus: http.StatusInternalServerError, wantSick: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+			mux.HandleFunc("/sources", func(w http.ResponseWriter, r *http.Request) {
+				if tt.laneStatus != http.StatusOK {
+					w.WriteHeader(tt.laneStatus)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(sourcesListResponse{})
+			})
+			mux.HandleFunc("/content/movie/550", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(aphroditeResponse{Found: false})
+			})
+
+			srv := httptest.NewServer(aphroditetest.New(t, mux))
+			t.Cleanup(srv.Close)
+			client, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+			if err != nil {
+				t.Fatalf("NewClientWithURLs: %v", err)
+			}
+
+			_, err = client.ResolveSource(context.Background(), "550", provider.Episode{TMDBID: 550})
+			if err == nil {
+				t.Fatal("expected an error when no source has a match")
+			}
+			if got := provider.BreakerFailure(err); got != tt.wantSick {
+				t.Fatalf("BreakerFailure(%v) = %v, want %v", err, got, tt.wantSick)
+			}
+			if !tt.wantSick && !errors.Is(err, provider.ErrNoSources) {
+				t.Fatalf("expected benign ErrNoSources, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCatflixBuildingOrNotReady(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/cdn", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
@@ -577,6 +630,142 @@ func TestCinecatBuildingOrNotReady(t *testing.T) {
 	_, err = client.ResolveSource(context.Background(), "999", provider.Episode{TMDBID: 999})
 	if !errors.Is(err, provider.ErrNoSources) {
 		t.Fatalf("expected ErrNoSources on 202 building status, got: %v", err)
+	}
+}
+
+// TestCatflixPruneDuplicateVariants proves an Aphrodite master that advertises
+// a 2160p rendition pointing at the same media as the 1080p rendition keeps
+// only the lower, honest tier and drops the adaptive master row.
+func TestCatflixPruneDuplicateVariants(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		switch r.URL.Path {
+		case "/v2160.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:6,\nhttps://cdn.example.com/media/231423/seg_00001.png?sign=aaa\n"))
+		case "/v1080.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:6,\nhttps://cdn.example.com/media/231423/seg_00001.png?sign=bbb\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := NewClientWithURLs(tmdb.NewKeyPool([]string{"key"}), srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+	if err != nil {
+		t.Fatalf("NewClientWithURLs: %v", err)
+	}
+	variants := []variantStream{
+		{URL: srv.URL + "/v2160.m3u8", Quality: "4K (2160p)", Height: 2160, Bandwidth: 16000000},
+		{URL: srv.URL + "/v1080.m3u8", Quality: "1080p", Height: 1080, Bandwidth: 5000000},
+	}
+	got, pruned := c.pruneDuplicateVariants(context.Background(), variants)
+	if !pruned {
+		t.Fatal("expected fake 4K variant to be pruned")
+	}
+	if len(got) != 1 || got[0].Quality != "1080p" {
+		t.Fatalf("kept variants = %+v, want only 1080p", got)
+	}
+	sources := c.candidateSourcesWithMaster(sourceCandidate{
+		URL:     "https://edge.catflix.mov/hls/abc/master.m3u8",
+		Backend: aphroditeBackend,
+	}, got, nil, false)
+	if len(sources) != 1 || sources[0].Quality != "1080p" {
+		t.Fatalf("sources = %+v, want only the genuine 1080p tier", sources)
+	}
+}
+
+type fakeCapPasser struct {
+	mu            sync.Mutex
+	passes        []string
+	next          int
+	invalidations int
+	delay         time.Duration
+}
+
+func (f *fakeCapPasser) Pass(ctx context.Context) (string, error) {
+	if f.delay > 0 {
+		timer := time.NewTimer(f.delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.passes) == 0 {
+		return "", nil
+	}
+	if f.next >= len(f.passes) {
+		f.next = len(f.passes) - 1
+	}
+	pass := f.passes[f.next]
+	f.next++
+	return pass, nil
+}
+
+func (f *fakeCapPasser) InvalidateIf(string) {
+	f.mu.Lock()
+	f.invalidations++
+	f.mu.Unlock()
+}
+
+func TestGatedGetJSONRetriesWithFreshPass(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := calls.Add(1)
+		want := "pass-1"
+		status := http.StatusUnauthorized
+		if call == 2 {
+			want = "pass-2"
+			status = http.StatusOK
+		}
+		if got := r.Header.Get("x-cap-pass"); got != want {
+			t.Errorf("call %d x-cap-pass = %q, want %q", call, got, want)
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+
+	fake := &fakeCapPasser{passes: []string{"pass-1", "pass-2"}}
+	client := &Client{gatedClient: srv.Client(), siteBase: "https://catflix.mov", capSolver: fake}
+	resp, cancel, err := client.gatedGetJSON(context.Background(), srv.URL+"/gated", time.Second)
+	if err != nil {
+		t.Fatalf("gatedGetJSON: %v", err)
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2", calls.Load())
+	}
+	if fake.invalidations != 1 {
+		t.Fatalf("invalidations = %d, want 1", fake.invalidations)
+	}
+}
+
+func TestGatedGetJSONRequestTimeoutStartsAfterPassMint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("x-cap-pass"); got != "slow-pass" {
+			t.Errorf("x-cap-pass = %q, want slow-pass", got)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	fake := &fakeCapPasser{passes: []string{"slow-pass"}, delay: 80 * time.Millisecond}
+	client := &Client{gatedClient: srv.Client(), siteBase: "https://catflix.mov", capSolver: fake}
+	resp, cancel, err := client.gatedGetJSON(context.Background(), srv.URL+"/gated", 25*time.Millisecond)
+	if err != nil {
+		t.Fatalf("gatedGetJSON: %v", err)
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 }
 

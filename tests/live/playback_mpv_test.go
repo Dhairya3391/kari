@@ -104,31 +104,31 @@ func TestMPVPlaybackResolvesAndPlays(t *testing.T) {
 	}
 }
 
-// TestCinecatMPVPlayback resolves a title directly via the Cinecat provider
+// TestCatflixMPVPlayback resolves a title directly via the Catflix provider
 // and verifies that mpv loads, demuxes, and plays the stream via IPC confirmation.
-func TestCinecatMPVPlayback(t *testing.T) {
+func TestCatflixMPVPlayback(t *testing.T) {
 	if _, err := exec.LookPath("mpv"); err != nil {
 		t.Skip("mpv not installed")
 	}
-	client, ok := newRegistry(t).ProviderByName("cinecat")
+	client, ok := newRegistry(t).ProviderByName("catflix")
 	if !ok {
-		t.Fatal("cinecat provider not registered")
+		t.Fatal("catflix provider not registered")
 	}
 	episodeSource, ok := client.(provider.EpisodeSource)
 	if !ok {
-		t.Fatal("cinecat does not support playback")
+		t.Fatal("catflix does not support playback")
 	}
 
 	ctx := ctxWithTimeout(t)
 	sources, err := episodeSource.ResolveSource(ctx, "27205", provider.Episode{TMDBID: 27205})
 	if err != nil {
-		t.Fatalf("cinecat resolve: %v", err)
+		t.Fatalf("catflix resolve: %v", err)
 	}
 	if len(sources) == 0 {
-		t.Fatal("cinecat produced zero sources")
+		t.Fatal("catflix produced zero sources")
 	}
 
-	t.Logf("cinecat resolved %d sources (first quality=%q url=%q)", len(sources), sources[0].Quality, sources[0].URL)
+	t.Logf("catflix resolved %d sources (first quality=%q url=%q)", len(sources), sources[0].Quality, sources[0].URL)
 
 	resolved := model.ResolvedMedia{
 		SeriesTitle:  "Inception",
@@ -157,7 +157,7 @@ func TestCinecatMPVPlayback(t *testing.T) {
 
 	extDuration := pollMVPDuration(t, 30*time.Second)
 	if extDuration > 0 {
-		t.Logf("cinecat playback confirmed via mpv IPC duration=%.1fs", extDuration)
+		t.Logf("catflix playback confirmed via mpv IPC duration=%.1fs", extDuration)
 	} else {
 		select {
 		case out := <-done:

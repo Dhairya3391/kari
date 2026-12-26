@@ -1,14 +1,14 @@
-// Package cinecat implements provider.Provider for Cinecat (https://beta.cinecat.eu),
+// Package catflix implements provider.Provider for Catflix (https://catflix.mov),
 // a streaming web application for movies, television series, and animated content.
 //
 // Catalog search and episode listings reuse the shared TMDB-keyed streambase.
-// Playback streams resolve from Cinecat's adaptive ZCDN edge, its self-hosted
+// Playback streams resolve from Catflix's adaptive ZCDN edge, its self-hosted
 // Aphrodite content edge, plus every lane the upstream sources API currently
 // advertises, enriched with multi-language subtitles from the Granite subtitle
 // service.
 //
 // Every returned HLS playlist is directly playable by mpv without local helper proxies.
-package cinecat
+package catflix
 
 import (
 	"context"
@@ -18,11 +18,13 @@ import (
 	"sync"
 	"time"
 
+	"kari/internal/capjs"
 	"kari/internal/config"
 	"kari/internal/httpclient"
 	"kari/internal/provider"
 	"kari/internal/provider/aphrodite"
 	"kari/internal/provider/streambase"
+	"kari/internal/timeouts"
 	"kari/internal/tmdb"
 )
 
@@ -41,7 +43,13 @@ const (
 	rateLimitCooldown = 2 * time.Minute
 )
 
-// Client implements provider.Provider against the Cinecat catalog and CDN.
+// capPasser mints and caches cap.js passes; *capjs.Solver implements it.
+type capPasser interface {
+	Pass(context.Context) (string, error)
+	InvalidateIf(string)
+}
+
+// Client implements provider.Provider against the Catflix catalog and CDN.
 type Client struct {
 	base       *streambase.Base
 	httpClient *http.Client
@@ -53,14 +61,15 @@ type Client struct {
 	subsBase      string
 	siteBase      string
 	sourcesBase   string
-	// contentGate mints and signs the Aphrodite content edge's PoW session.
+	// contentGate mints and signs the Aphrodite content edge's signed session.
 	contentGate *aphrodite.Gate
+	// capSolver mints the x-cap-pass header the ZCDN and sources lanes require.
+	capSolver capPasser
 
-	// capGate caches the upstream cap.js block and Cloudflare rate limit. The
-	// ZCDN and sources lanes answer 401 until a browser solves their challenge
-	// and 429 while throttled; retrying them for every title only adds latency,
-	// so both lanes are skipped for a while after either response. Aphrodite
-	// uses its own PoW session gate and subtitles remain ungated.
+	// capGate caches a cap.js block or Cloudflare rate limit. When the cap pass
+	// cannot be minted, the gated lanes are skipped for a while instead of
+	// retrying a failing solve for every title. Aphrodite uses its own signed
+	// session gate and subtitles remain ungated.
 	capMu         sync.Mutex
 	capBlockedTil time.Time
 }
@@ -79,26 +88,26 @@ func (c *Client) markCapRequired(cooldown time.Duration) {
 	c.capMu.Unlock()
 }
 
-// NewClient constructs the Cinecat provider using the shared TMDB search base
+// NewClient constructs the Catflix provider using the shared TMDB search base
 // and production CDN endpoints.
 func NewClient(keyPool *tmdb.KeyPool) (*Client, error) {
 	return NewClientWithURLs(
 		keyPool,
-		config.CinecatCDNBase,
-		config.CinecatAphroditeBase,
-		config.CinecatSubsBase,
-		config.CinecatBase,
-		config.CinecatSourcesAPIBase,
+		config.CatflixCDNBase,
+		config.CatflixAphroditeBase,
+		config.CatflixSubsBase,
+		config.CatflixBase,
+		config.CatflixSourcesAPIBase,
 	)
 }
 
-// NewClientWithURLs constructs the Cinecat provider with custom upstream endpoints,
+// NewClientWithURLs constructs the Catflix provider with custom upstream endpoints,
 // allowing offline tests to mock CDN, Aphrodite, subtitle, and sources servers
 // without network access.
 func NewClientWithURLs(keyPool *tmdb.KeyPool, cdnBase, aphroditeBase, subsBase, siteBase, sourcesBase string) (*Client, error) {
 	base, err := streambase.New(keyPool)
 	if err != nil {
-		return nil, fmt.Errorf("cinecat streambase: %w", err)
+		return nil, fmt.Errorf("catflix streambase: %w", err)
 	}
 	httpClient := httpclient.NewWithUserAgent(config.DesktopUserAgent)
 	client := &Client{
@@ -113,16 +122,21 @@ func NewClientWithURLs(keyPool *tmdb.KeyPool, cdnBase, aphroditeBase, subsBase, 
 	}
 	client.contentGate, err = aphrodite.NewGate(httpClient, client.aphroditeBase, client.siteBase+"/")
 	if err != nil {
-		return nil, fmt.Errorf("cinecat aphrodite gate: %w", err)
+		return nil, fmt.Errorf("catflix aphrodite gate: %w", err)
 	}
+	capSolver, err := capjs.New(httpClient, client.sourcesBase, config.CatflixCapKey, client.siteBase, client.siteBase+"/", client.siteBase+config.CatflixCapHashwxWASMPath, timeouts.VideasyCap)
+	if err != nil {
+		return nil, fmt.Errorf("catflix cap solver: %w", err)
+	}
+	client.capSolver = capSolver
 	return client, nil
 }
 
 // Alias implements provider.Presenter with the display name shown in the UI.
-func (c *Client) Alias() string { return "Cinecat" }
+func (c *Client) Alias() string { return "Catflix" }
 
 // Name implements provider.Provider with the canonical provider identifier.
-func (c *Client) Name() string { return "cinecat" }
+func (c *Client) Name() string { return "catflix" }
 
 // Modes implements provider.Provider, declaring support for movies, TV series,
 // and cartoon/animation modes.

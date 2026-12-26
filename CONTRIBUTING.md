@@ -65,7 +65,7 @@ Kari enforces [Conventional Commits](https://www.conventionalcommits.org/) for a
 ### Examples
 
 ```txt
-feat(provider/cinecat): add multi-bitrate HLS fallback
+feat(provider/catflix): add multi-bitrate HLS fallback
 fix(player/mpv): handle socket disconnect gracefully
 docs: update installation instructions
 ```

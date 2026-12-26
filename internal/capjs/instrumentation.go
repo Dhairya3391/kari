@@ -1,4 +1,4 @@
-package videasy
+package capjs
 
 import (
 	"bytes"
@@ -63,14 +63,14 @@ func inflateInstrumentation(blob string) (string, error) {
 	if err != nil {
 		raw, err = base64.RawStdEncoding.DecodeString(strings.TrimSpace(blob))
 		if err != nil {
-			return "", fmt.Errorf("videasy instrumentation decode: %w", err)
+			return "", fmt.Errorf("capjs instrumentation decode: %w", err)
 		}
 	}
 	r := flate.NewReader(bytes.NewReader(raw))
 	defer r.Close()
 	out, err := io.ReadAll(io.LimitReader(r, 2<<20))
 	if err != nil {
-		return "", fmt.Errorf("videasy instrumentation inflate: %w", err)
+		return "", fmt.Errorf("capjs instrumentation inflate: %w", err)
 	}
 	return string(out), nil
 }
@@ -90,7 +90,7 @@ var (
 func parseStringTable(js string) ([]string, error) {
 	m := reTable.FindStringSubmatch(js)
 	if m == nil {
-		return nil, fmt.Errorf("videasy instrumentation: string table: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: string table: %w", provider.ErrUpstreamChanged)
 	}
 	// The table is a JS array literal of quoted strings. Parse it as JSON-like by
 	// wrapping in brackets and using a tolerant decoder: entries are double-quoted
@@ -104,10 +104,10 @@ func parseStringTable(js string) ([]string, error) {
 	// Manual scan for JS string literals.
 	table, err := scanJSStrings(m[1])
 	if err != nil {
-		return nil, fmt.Errorf("videasy instrumentation: string table parse: %w", err)
+		return nil, fmt.Errorf("capjs instrumentation: string table parse: %w", err)
 	}
 	if len(table) == 0 {
-		return nil, fmt.Errorf("videasy instrumentation: empty string table: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: empty string table: %w", provider.ErrUpstreamChanged)
 	}
 	return table, nil
 }
@@ -171,11 +171,11 @@ func lastIntArg(expr string) (int64, error) {
 func parseInstrI(js string, table []string) (string, error) {
 	m := reInstrI.FindStringSubmatch(js)
 	if m == nil {
-		return "", fmt.Errorf("videasy instrumentation: i field: %w", provider.ErrUpstreamChanged)
+		return "", fmt.Errorf("capjs instrumentation: i field: %w", provider.ErrUpstreamChanged)
 	}
 	idx, err := strconv.Atoi(m[2])
 	if err != nil || idx < 0 || idx >= len(table) {
-		return "", fmt.Errorf("videasy instrumentation: i index: %w", provider.ErrUpstreamChanged)
+		return "", fmt.Errorf("capjs instrumentation: i index: %w", provider.ErrUpstreamChanged)
 	}
 	return table[idx], nil
 }
@@ -184,7 +184,7 @@ func parseInstrI(js string, table []string) (string, error) {
 func computeState(js string, table []string, nObj map[string]int32, dStr string) (map[string]int, error) {
 	im := strings.Index(js, ",state:")
 	if im < 0 {
-		return nil, fmt.Errorf("videasy instrumentation: state marker: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: state marker: %w", provider.ErrUpstreamChanged)
 	}
 	lo := im - 1200
 	if lo < 0 {
@@ -194,22 +194,22 @@ func computeState(js string, table []string, nObj map[string]int32, dStr string)
 
 	fieldMatches := reStateField.FindAllStringSubmatch(seg, -1)
 	if len(fieldMatches) != 4 {
-		return nil, fmt.Errorf("videasy instrumentation: state fields=%d: %w", len(fieldMatches), provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: state fields=%d: %w", len(fieldMatches), provider.ErrUpstreamChanged)
 	}
 
 	seedMatch := reSeed.FindStringSubmatch(js)
 	if seedMatch == nil {
-		return nil, fmt.Errorf("videasy instrumentation: seeds: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: seeds: %w", provider.ErrUpstreamChanged)
 	}
 	seedA, _ := strconv.ParseInt(seedMatch[1], 10, 64)
 	seedB, err := lastIntArg(seedMatch[2])
 	if err != nil {
-		return nil, fmt.Errorf("videasy instrumentation: seedB: %w", err)
+		return nil, fmt.Errorf("capjs instrumentation: seedB: %w", err)
 	}
 	seedC, _ := strconv.ParseInt(seedMatch[3], 10, 64)
 	seedD, err := lastIntArg(seedMatch[4])
 	if err != nil {
-		return nil, fmt.Errorf("videasy instrumentation: seedD: %w", err)
+		return nil, fmt.Errorf("capjs instrumentation: seedD: %w", err)
 	}
 
 	// navConcat order comes from the first checksum's n[...] references.
@@ -219,14 +219,14 @@ func computeState(js string, table []string, nObj map[string]int32, dStr string)
 		ckMatches = reChecksum.FindAllStringSubmatch(js[max(0, im-2000):im], -1)
 	}
 	if len(ckMatches) < 2 {
-		return nil, fmt.Errorf("videasy instrumentation: checksums: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: checksums: %w", provider.ErrUpstreamChanged)
 	}
 	// The nav field order is the sequence of n[T[idx]] references in the checksum expression.
 	// Use the full checksum expression area to capture order.
 	ckArea := seg
 	navIdxs := reNavField.FindAllStringSubmatch(ckArea, -1)
 	if len(navIdxs) < 4 {
-		return nil, fmt.Errorf("videasy instrumentation: nav fields: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: nav fields: %w", provider.ErrUpstreamChanged)
 	}
 	sep := ","
 	if m := reSep.FindStringSubmatch(ckArea); m != nil {
@@ -255,13 +255,13 @@ func computeState(js string, table []string, nObj map[string]int32, dStr string)
 		}
 	}
 	if len(navKeys) != 4 {
-		return nil, fmt.Errorf("videasy instrumentation: nav keys=%d: %w", len(navKeys), provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: nav keys=%d: %w", len(navKeys), provider.ErrUpstreamChanged)
 	}
 	parts := make([]string, 4)
 	for i, k := range navKeys {
 		v, ok := nObj[k]
 		if !ok {
-			return nil, fmt.Errorf("videasy instrumentation: missing nav key %q: %w", k, provider.ErrUpstreamChanged)
+			return nil, fmt.Errorf("capjs instrumentation: missing nav key %q: %w", k, provider.ErrUpstreamChanged)
 		}
 		parts[i] = strconv.FormatInt(int64(v), 10)
 	}
@@ -284,12 +284,12 @@ func computeState(js string, table []string, nObj map[string]int32, dStr string)
 	for _, f := range fieldMatches {
 		keyIdx, _ := strconv.Atoi(f[1])
 		if keyIdx < 0 || keyIdx >= len(table) {
-			return nil, fmt.Errorf("videasy instrumentation: state key index: %w", provider.ErrUpstreamChanged)
+			return nil, fmt.Errorf("capjs instrumentation: state key index: %w", provider.ErrUpstreamChanged)
 		}
 		key := table[keyIdx]
 		nv, ok := nObj[key]
 		if !ok {
-			return nil, fmt.Errorf("videasy instrumentation: missing state key %q: %w", key, provider.ErrUpstreamChanged)
+			return nil, fmt.Errorf("capjs instrumentation: missing state key %q: %w", key, provider.ErrUpstreamChanged)
 		}
 		xor, _ := strconv.ParseInt(f[2], 10, 64)
 		extra := uint32(0)
@@ -297,7 +297,7 @@ func computeState(js string, table []string, nObj map[string]int32, dStr string)
 			if v, ok := ckByVar[f[3]]; ok {
 				extra = v
 			} else {
-				return nil, fmt.Errorf("videasy instrumentation: unknown checksum var %q: %w", f[3], provider.ErrUpstreamChanged)
+				return nil, fmt.Errorf("capjs instrumentation: unknown checksum var %q: %w", f[3], provider.ErrUpstreamChanged)
 			}
 		}
 		mixed := (uint32(nv) ^ uint32(xor) ^ extra) & 2147483647
@@ -482,7 +482,7 @@ func buildReport() map[string]any {
 func evalDOMSegment(js string, table []string) (map[string]int32, error) {
 	segStart := reSegStart.FindStringIndex(js)
 	if segStart == nil {
-		return nil, fmt.Errorf("videasy instrumentation: dom segment: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: dom segment: %w", provider.ErrUpstreamChanged)
 	}
 	tail := js[segStart[0]:]
 	endIdx := strings.Index(tail, "})(),")
@@ -490,12 +490,12 @@ func evalDOMSegment(js string, table []string) (map[string]int32, error) {
 		endIdx = strings.Index(tail, "})();")
 	}
 	if endIdx < 0 {
-		return nil, fmt.Errorf("videasy instrumentation: dom segment end: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: dom segment end: %w", provider.ErrUpstreamChanged)
 	}
 	segBody := tail[:endIdx+4]
 	// fab-test shape: take inner body (strip trailing })()) and wrap.
 	if len(segBody) < 4 {
-		return nil, fmt.Errorf("videasy instrumentation: dom segment short: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: dom segment short: %w", provider.ErrUpstreamChanged)
 	}
 	segBody = segBody[:len(segBody)-4]
 
@@ -504,7 +504,7 @@ func evalDOMSegment(js string, table []string) (map[string]int32, error) {
 		tname = m[1]
 	}
 	if tname == "" {
-		return nil, fmt.Errorf("videasy instrumentation: table name: %w", provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: table name: %w", provider.ErrUpstreamChanged)
 	}
 
 	tableJSON, err := json.Marshal(table)
@@ -515,11 +515,11 @@ func evalDOMSegment(js string, table []string) (map[string]int32, error) {
 
 	out, err := runNode(script)
 	if err != nil {
-		return nil, fmt.Errorf("videasy instrumentation: dom eval: %w", err)
+		return nil, fmt.Errorf("capjs instrumentation: dom eval: %w", err)
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("videasy instrumentation: dom eval decode: %w (%s)", err, string(out))
+		return nil, fmt.Errorf("capjs instrumentation: dom eval decode: %w (%s)", err, string(out))
 	}
 	nObj := make(map[string]int32, len(raw))
 	for k, v := range raw {
@@ -527,11 +527,11 @@ func evalDOMSegment(js string, table []string) (map[string]int32, error) {
 		case float64:
 			nObj[k] = int32(int64(n))
 		default:
-			return nil, fmt.Errorf("videasy instrumentation: dom value type %T: %w", v, provider.ErrUpstreamChanged)
+			return nil, fmt.Errorf("capjs instrumentation: dom value type %T: %w", v, provider.ErrUpstreamChanged)
 		}
 	}
 	if len(nObj) != 4 {
-		return nil, fmt.Errorf("videasy instrumentation: dom result size %d: %w", len(nObj), provider.ErrUpstreamChanged)
+		return nil, fmt.Errorf("capjs instrumentation: dom result size %d: %w", len(nObj), provider.ErrUpstreamChanged)
 	}
 	return nObj, nil
 }
@@ -557,5 +557,5 @@ func runNode(script string) ([]byte, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("videasy instrumentation: no js runtime: %w", provider.ErrUpstreamChanged)
+	return nil, fmt.Errorf("capjs instrumentation: no js runtime: %w", provider.ErrUpstreamChanged)
 }

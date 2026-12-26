@@ -331,13 +331,13 @@ func TestPreviewSubtitlesWithSubtitleType(t *testing.T) {
 		data := PreviewData{
 			SeriesTitle:      "Supernatural",
 			SubtitlesText:    "en ✓",
-			SubtitleProvider: "Cinecat",
+			SubtitleProvider: "Catflix",
 			Width:            100,
 			Height:           24,
 			Accent:           accent,
 		}
 		out := RenderPreviewScreen(data)
-		expected := st.Dim.Render("subtitles  ") + st.Current.Render("en") + " " + st.Ok.Render("✓") + st.Dim.Render(" · Cinecat")
+		expected := st.Dim.Render("subtitles  ") + st.Current.Render("en") + " " + st.Ok.Render("✓") + st.Dim.Render(" · Catflix")
 		if !strings.Contains(out, expected) {
 			t.Errorf("want %q in output, got:\n%s", expected, out)
 		}
@@ -347,14 +347,14 @@ func TestPreviewSubtitlesWithSubtitleType(t *testing.T) {
 		data := PreviewData{
 			SeriesTitle:      "Frieren",
 			SubtitlesText:    "en ✓",
-			SubtitleProvider: "Cinecat",
+			SubtitleProvider: "Catflix",
 			SubtitleType:     "soft subs",
 			Width:            100,
 			Height:           24,
 			Accent:           accent,
 		}
 		out := RenderPreviewScreen(data)
-		expected := st.Dim.Render("subtitles  ") + st.Current.Render("en") + " " + st.Ok.Render("✓") + st.Dim.Render(" · Cinecat") + st.Dim.Render(" · soft subs")
+		expected := st.Dim.Render("subtitles  ") + st.Current.Render("en") + " " + st.Ok.Render("✓") + st.Dim.Render(" · Catflix") + st.Dim.Render(" · soft subs")
 		if !strings.Contains(out, expected) {
 			t.Errorf("want %q in output, got:\n%s", expected, out)
 		}

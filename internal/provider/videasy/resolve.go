@@ -215,7 +215,7 @@ func (c *Client) getCap(ctx context.Context, target string, maxBytes int64) ([]b
 		}
 		return nil, &provider.HTTPError{Code: status, URL: target}
 	}
-	c.invalidatePass()
+	c.cap.Invalidate()
 	body, status, err = c.doCapGet(ctx, target, maxBytes)
 	if err != nil {
 		return nil, err
@@ -233,7 +233,7 @@ func (c *Client) getCap(ctx context.Context, target string, maxBytes int64) ([]b
 }
 
 func (c *Client) doCapGet(ctx context.Context, target string, maxBytes int64) ([]byte, int, error) {
-	pass, err := c.ensurePass(ctx)
+	pass, err := c.cap.Pass(ctx)
 	if err != nil {
 		return nil, 0, err
 	}

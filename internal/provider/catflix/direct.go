@@ -1,4 +1,4 @@
-package cinecat
+package catflix
 
 import (
 	"bufio"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -35,12 +36,12 @@ const aphroditeBackend = "Aphrodite"
 
 // errCapRequired marks the cap.js proof-of-work gate or a Cloudflare rate
 // limit on the ZCDN and sources lanes. Those lanes are optional: the Aphrodite
-// edge uses its own PoW session gate and still provides playable sources, so
+// edge uses its own signed session gate and still provides playable sources, so
 // this error only demotes the gated lanes. It wraps ErrNoSources so a fully
 // gated upstream stays a benign "empty catalog" answer and never trips the
 // provider circuit breaker, while its text still names the cause when no lane
 // can serve the title.
-var errCapRequired = fmt.Errorf("cinecat: gated lanes unavailable (cap pass required or rate limited): %w", provider.ErrNoSources)
+var errCapRequired = fmt.Errorf("catflix: gated lanes unavailable (cap pass required or rate limited): %w", provider.ErrNoSources)
 
 type zcdnResponse struct {
 	Ready  bool   `json:"ready"`
@@ -49,7 +50,7 @@ type zcdnResponse struct {
 	RB     string `json:"rb,omitempty"`
 }
 
-// aphroditeResponse is Cinecat's Aphrodite content lookup result. URL is a
+// aphroditeResponse is Catflix's Aphrodite content lookup result. URL is a
 // short-lived HLS master on the totallyacdn.cc edge; Type is "hls" for every
 // playable entry.
 type aphroditeResponse struct {
@@ -128,7 +129,7 @@ func parseCoordinates(mediaID string, episode provider.Episode) (int, string, in
 func (c *Client) newRequest(ctx context.Context, target string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, fmt.Errorf("cinecat request: %w", err)
+		return nil, fmt.Errorf("catflix request: %w", err)
 	}
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
 	req.Header.Set("Referer", c.siteBase+"/")
@@ -178,13 +179,16 @@ func (c *Client) fetchSources(
 		} else {
 			zcdnErr = errCapRequired
 		}
+		if zcdnErr != nil && !errors.Is(zcdnErr, provider.ErrNoSources) {
+			logging.Debug("catflix zcdn failed", "tmdb", tmdbID, "err", zcdnErr)
+		}
 	}()
 
 	go func() {
 		defer wg.Done()
 		aphroditeURL, aphroditeErr = c.fetchAphrodite(ctx, tmdbID, mediaType, season, epNum)
 		if aphroditeErr != nil && !errors.Is(aphroditeErr, provider.ErrNoSources) {
-			logging.Debug("cinecat aphrodite failed", "tmdb", tmdbID, "err", aphroditeErr)
+			logging.Debug("catflix aphrodite failed", "tmdb", tmdbID, "err", aphroditeErr)
 		}
 	}()
 
@@ -196,7 +200,7 @@ func (c *Client) fetchSources(
 			lanesErr = errCapRequired
 		}
 		if lanesErr != nil && !errors.Is(lanesErr, provider.ErrNoSources) {
-			logging.Debug("cinecat source lanes failed", "tmdb", tmdbID, "err", lanesErr)
+			logging.Debug("catflix source lanes failed", "tmdb", tmdbID, "err", lanesErr)
 		}
 	}()
 
@@ -205,7 +209,7 @@ func (c *Client) fetchSources(
 		var err error
 		subtitles, err = c.fetchSubtitles(ctx, tmdbID, mediaType, season, epNum)
 		if err != nil {
-			logging.Debug("cinecat subtitles failed", "tmdb", tmdbID, "err", err)
+			logging.Debug("catflix subtitles failed", "tmdb", tmdbID, "err", err)
 		}
 	}()
 
@@ -222,14 +226,18 @@ func (c *Client) fetchSources(
 	candidates = dedupeCandidates(candidates)
 
 	if len(candidates) == 0 {
-		if zcdnErr != nil {
-			return zcdnErr
+		// Genuine lane failures still surface so the circuit breaker can trip.
+		for _, err := range []error{aphroditeErr, lanesErr} {
+			if provider.BreakerFailure(err) {
+				return err
+			}
 		}
-		if aphroditeErr != nil {
-			return aphroditeErr
-		}
-		if lanesErr != nil {
-			return lanesErr
+		// A dead optional ZCDN lane must not turn a miss from the other lanes
+		// into a provider failure; prefer their benign cause (e.g. cap gate).
+		for _, err := range []error{zcdnErr, aphroditeErr, lanesErr} {
+			if err != nil && !provider.BreakerFailure(err) {
+				return err
+			}
 		}
 		return provider.ErrNoSources
 	}
@@ -271,11 +279,14 @@ func (c *Client) buildSources(ctx context.Context, candidates []sourceCandidate,
 		wg.Add(1)
 		go func(i int, cand sourceCandidate) {
 			defer wg.Done()
-			variants, err := c.fetchVariants(ctx, cand.URL)
+			variants, pruned, err := c.fetchVariants(ctx, cand.URL, cand.Backend == aphroditeBackend)
 			if err != nil {
-				logging.Debug("cinecat variant parsing failed; falling back to master", "url", logging.Redact(cand.URL), "backend", cand.Backend, "err", err)
+				logging.Debug("catflix variant parsing failed; falling back to master", "url", logging.Redact(cand.URL), "backend", cand.Backend, "err", err)
 			}
-			groups[i] = c.candidateSources(cand, variants, subtitles)
+			// A pruned ladder has fake higher tiers that share media with a
+			// lower variant. Keep only the genuine tiers: the master would
+			// be relabeled to the fake tier by the service probe.
+			groups[i] = c.candidateSourcesWithMaster(cand, variants, subtitles, !pruned)
 		}(i, cand)
 	}
 	wg.Wait()
@@ -288,6 +299,10 @@ func (c *Client) buildSources(ctx context.Context, candidates []sourceCandidate,
 }
 
 func (c *Client) candidateSources(cand sourceCandidate, variants []variantStream, subtitles []provider.SubtitleOption) []provider.MediaSource {
+	return c.candidateSourcesWithMaster(cand, variants, subtitles, true)
+}
+
+func (c *Client) candidateSourcesWithMaster(cand sourceCandidate, variants []variantStream, subtitles []provider.SubtitleOption, includeMaster bool) []provider.MediaSource {
 	if len(variants) == 0 {
 		if quality := laneQuality(cand.Label); quality != "" {
 			return []provider.MediaSource{c.newMediaSource(cand.URL, quality, cand.Backend, subtitles)}
@@ -302,8 +317,10 @@ func (c *Client) candidateSources(cand sourceCandidate, variants []variantStream
 	for _, v := range variants {
 		sources = append(sources, c.newMediaSource(v.URL, v.Quality, cand.Backend, subtitles))
 	}
-	// Always offer the adaptive master alongside individual tiers.
-	sources = append(sources, c.newMediaSource(cand.URL, autoLabel, cand.Backend, subtitles))
+	if includeMaster {
+		// Offer the adaptive master alongside individual tiers.
+		sources = append(sources, c.newMediaSource(cand.URL, autoLabel, cand.Backend, subtitles))
+	}
 	return sources
 }
 
@@ -406,29 +423,24 @@ func (c *Client) fetchLaneNames(ctx context.Context) ([]string, error) {
 		return nil, provider.ErrNoSources
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-
 	target := c.sourcesBase + "/sources"
-	req, err := c.newRequest(reqCtx, target)
+	resp, cancel, err := c.gatedGetJSON(ctx, target, 8*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("catflix sources: %w", err)
 	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.gatedClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("cinecat sources: %w", err)
-	}
+	defer cancel()
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, provider.ErrNoSources
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, c.gatedStatusError(target, resp.StatusCode)
 	}
 
 	var data sourcesListResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, fmt.Errorf("cinecat sources decode: %w", err)
+		return nil, fmt.Errorf("catflix sources decode: %w", err)
 	}
 
 	names := make([]string, 0, len(data.Sources))
@@ -443,9 +455,6 @@ func (c *Client) fetchLaneNames(ctx context.Context) ([]string, error) {
 
 // fetchLaneStreams resolves one lane's HLS playlists for the requested title.
 func (c *Client) fetchLaneStreams(ctx context.Context, lane string, tmdbID int, mediaType string, season, epNum int) ([]laneStream, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-
 	params := url.Values{}
 	params.Set("tmdb", strconv.Itoa(tmdbID))
 	params.Set("type", mediaType)
@@ -460,16 +469,11 @@ func (c *Client) fetchLaneStreams(ctx context.Context, lane string, tmdbID int, 
 	}
 	target := fmt.Sprintf("%s/sources/%s?%s", c.sourcesBase, url.PathEscape(lane), params.Encode())
 
-	req, err := c.newRequest(reqCtx, target)
+	resp, cancel, err := c.gatedGetJSON(ctx, target, 20*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("catflix lane %s: %w", lane, err)
 	}
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.gatedClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("cinecat lane %s: %w", lane, err)
-	}
+	defer cancel()
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
@@ -481,7 +485,7 @@ func (c *Client) fetchLaneStreams(ctx context.Context, lane string, tmdbID int, 
 
 	var data laneStreamsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, fmt.Errorf("cinecat lane %s decode: %w", lane, err)
+		return nil, fmt.Errorf("catflix lane %s decode: %w", lane, err)
 	}
 
 	var streams []laneStream
@@ -505,9 +509,10 @@ func (c *Client) fetchLaneStreams(ctx context.Context, lane string, tmdbID int, 
 	return streams, nil
 }
 
-// fetchAphrodite asks Cinecat's Aphrodite content API for the title's HLS
-// master through a signed PoW session. It is independent of ZCDN: a ZCDN miss
-// or a missing Aphrodite entry never prevents the other from serving playback.
+// fetchAphrodite asks Catflix's Aphrodite content API for the title's HLS
+// master through its signed session gate. It is independent of ZCDN: a ZCDN
+// miss or a missing Aphrodite entry never prevents the other from serving
+// playback.
 func (c *Client) fetchAphrodite(ctx context.Context, tmdbID int, mediaType string, season, epNum int) (string, error) {
 	if strings.TrimSpace(c.aphroditeBase) == "" {
 		return "", provider.ErrNoSources
@@ -535,10 +540,58 @@ func (c *Client) fetchAphrodite(ctx context.Context, tmdbID int, mediaType strin
 	return playlist, nil
 }
 
-func (c *Client) fetchZCDN(ctx context.Context, tmdbID int, mediaType string, season, epNum int) (string, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
+// gatedGetJSON fetches a cap-gated JSON endpoint. It mints a pass under the
+// caller's context, then applies timeout only to the HTTP attempt, and retries
+// once with a fresh pass when the edge rejects it with 401. The returned cancel
+// must be called after the response body has been read.
+func (c *Client) gatedGetJSON(ctx context.Context, target string, timeout time.Duration) (*http.Response, context.CancelFunc, error) {
+	pass := c.capPass(ctx)
+	for attempt := 0; ; attempt++ {
+		reqCtx, cancel := context.WithTimeout(ctx, timeout)
+		resp, err := c.doGatedGet(reqCtx, target, pass)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if attempt == 0 && resp.StatusCode == http.StatusUnauthorized && pass != "" && c.capSolver != nil {
+			resp.Body.Close()
+			cancel()
+			c.capSolver.InvalidateIf(pass)
+			pass = c.capPass(ctx)
+			continue
+		}
+		return resp, cancel, nil
+	}
+}
 
+// capPass returns a fresh cap pass, or an empty string when the solve fails so
+// the request still goes out and its status keeps the normal error path.
+func (c *Client) capPass(ctx context.Context) string {
+	if c.capSolver == nil {
+		return ""
+	}
+	pass, err := c.capSolver.Pass(ctx)
+	if err != nil {
+		logging.Debug("catflix cap pass failed", "err", err)
+		return ""
+	}
+	return pass
+}
+
+// doGatedGet performs one GET with the browser headers and optional cap pass.
+func (c *Client) doGatedGet(ctx context.Context, target, pass string) (*http.Response, error) {
+	req, err := c.newRequest(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if pass != "" {
+		req.Header.Set("x-cap-pass", pass)
+	}
+	return c.gatedClient.Do(req)
+}
+
+func (c *Client) fetchZCDN(ctx context.Context, tmdbID int, mediaType string, season, epNum int) (string, error) {
 	params := url.Values{}
 	params.Set("tmdb", strconv.Itoa(tmdbID))
 	params.Set("type", mediaType)
@@ -548,15 +601,11 @@ func (c *Client) fetchZCDN(ctx context.Context, tmdbID int, mediaType string, se
 	}
 
 	target := fmt.Sprintf("%s/cdn?%s", c.cdnBase, params.Encode())
-	req, err := c.newRequest(reqCtx, target)
+	resp, cancel, err := c.gatedGetJSON(ctx, target, 12*time.Second)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("catflix cdn: %w", err)
 	}
-
-	resp, err := c.gatedClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("cinecat cdn: %w", err)
-	}
+	defer cancel()
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusAccepted {
@@ -569,7 +618,7 @@ func (c *Client) fetchZCDN(ctx context.Context, tmdbID int, mediaType string, se
 
 	var data zcdnResponse
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return "", fmt.Errorf("cinecat decode: %w", err)
+		return "", fmt.Errorf("catflix decode: %w", err)
 	}
 
 	if !data.Ready || strings.TrimSpace(data.URL) == "" {
@@ -591,28 +640,28 @@ func resolutionLabel(height int) string {
 	return kit.QualityLabelFromHeight(height)
 }
 
-func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variantStream, error) {
+func (c *Client) fetchVariants(ctx context.Context, masterURL string, pruneDuplicates bool) ([]variantStream, bool, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
 	req, err := c.newRequest(reqCtx, masterURL)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch master: %w", err)
+		return nil, false, fmt.Errorf("fetch master: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, &provider.HTTPError{Code: resp.StatusCode, URL: masterURL}
+		return nil, false, &provider.HTTPError{Code: resp.StatusCode, URL: masterURL}
 	}
 
 	baseURL, err := url.Parse(masterURL)
 	if err != nil {
-		return nil, fmt.Errorf("parse master url: %w", err)
+		return nil, false, fmt.Errorf("parse master url: %w", err)
 	}
 
 	var (
@@ -669,7 +718,7 @@ func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variant
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan playlist: %w", err)
+		return nil, false, fmt.Errorf("scan playlist: %w", err)
 	}
 
 	// Sort variants highest resolution and bandwidth first.
@@ -680,7 +729,100 @@ func (c *Client) fetchVariants(ctx context.Context, masterURL string) ([]variant
 		return variants[i].Bandwidth > variants[j].Bandwidth
 	})
 
-	return variants, nil
+	pruned := false
+	if pruneDuplicates {
+		variants, pruned = c.pruneDuplicateVariants(ctx, variants)
+	}
+	return variants, pruned, nil
+}
+
+// pruneDuplicateVariants drops fake upper tiers whose variant playlist points
+// at the same media path as a lower tier. Some Aphrodite masters advertise a
+// 2160p rendition that serves the 1080p segments, so playback stays 1080p
+// while the source row claims 4K. The lower height is kept as the honest one.
+func (c *Client) pruneDuplicateVariants(ctx context.Context, variants []variantStream) ([]variantStream, bool) {
+	hasHighTier := false
+	for _, v := range variants {
+		if v.Height > 1080 {
+			hasHighTier = true
+			break
+		}
+	}
+	if len(variants) < 2 || !hasHighTier {
+		return variants, false
+	}
+	keys := make([]string, len(variants))
+	var wg sync.WaitGroup
+	for i := range variants {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			keys[i] = c.variantSegmentKey(probeCtx, variants[i].URL)
+		}(i)
+	}
+	wg.Wait()
+
+	keep := make(map[string]int, len(variants))
+	for i, key := range keys {
+		if key == "" {
+			continue
+		}
+		best, ok := keep[key]
+		if !ok || variants[i].Height < variants[best].Height ||
+			(variants[i].Height == variants[best].Height && variants[i].Bandwidth < variants[best].Bandwidth) {
+			keep[key] = i
+		}
+	}
+
+	out := make([]variantStream, 0, len(variants))
+	pruned := false
+	for i, v := range variants {
+		if key := keys[i]; key != "" && keep[key] != i {
+			pruned = true
+			logging.Debug("catflix dropping duplicate variant", "quality", v.Quality, "shared_with", variants[keep[key]].Quality)
+			continue
+		}
+		out = append(out, v)
+	}
+	return out, pruned
+}
+
+// variantSegmentKey returns the host and path of a variant playlist's first
+// media segment, ignoring query strings because each request carries a fresh
+// signature. Empty means the playlist could not be inspected.
+func (c *Client) variantSegmentKey(ctx context.Context, playlistURL string) string {
+	req, err := c.newRequest(ctx, playlistURL)
+	if err != nil {
+		return ""
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	base, err := url.Parse(playlistURL)
+	if err != nil {
+		return ""
+	}
+	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 64<<10))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		ref, err := url.Parse(line)
+		if err != nil {
+			return ""
+		}
+		full := base.ResolveReference(ref)
+		return strings.ToLower(full.Host) + full.Path
+	}
+	return ""
 }
 
 func (c *Client) fetchSubtitles(

@@ -322,6 +322,7 @@ func (c *Client) getPlaylist(ctx context.Context, target string) (string, error)
 	}
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
 	req.Header.Set("Referer", c.endpoints.Site+"/")
+	req.Header.Set("Origin", c.endpoints.Site)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("vidora playlist request %s: %w", target, err)
@@ -520,6 +521,7 @@ func (c *Client) getJSON(ctx context.Context, target string, payload any) error 
 	}
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
 	req.Header.Set("Referer", c.endpoints.Site+"/")
+	req.Header.Set("Origin", c.endpoints.Site)
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
