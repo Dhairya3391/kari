@@ -62,7 +62,7 @@ internal/
   termimg/           terminal image rendering (kitty protocol / half blocks)
   logging/           slog wrapper with rotation
   util/              tiny generic helpers
-docs/                CODEBASE.md only
+docs/                project docs (codebase, providers, config, keybindings, players, extending)
 scripts/             release/packaging scripts
 ```
 

@@ -122,6 +122,13 @@ type searchDoneMsg struct {
 	err       error
 }
 
+// liveAvailabilityMsg carries the live results that still have at least one
+// reachable source, after the background playability check finishes.
+type liveAvailabilityMsg struct {
+	results []provider.SearchResult
+	opID    int
+}
+
 type episodesDoneMsg struct {
 	results []provider.Episode
 	opID    int
@@ -453,13 +460,18 @@ type modelImpl struct {
 		indices []int
 		valid   bool
 	}
-	episodeResults   []provider.Episode
-	episodeCache     episodeListCache
-	episodeHistory   episodeHistoryIndexCache
-	selectedSeries   *provider.SearchResult
-	mangaSourceIndex int
-	selectedEpisode  *provider.Episode
-	resolved         *model.ResolvedMedia
+	liveGuideCache       service.LiveGuide
+	liveGuideCacheSource []provider.SearchResult
+	liveGuideCacheAt     time.Time
+	providerNamesCache   map[string]string
+	providerNamesSource  []provider.SearchResult
+	episodeResults       []provider.Episode
+	episodeCache         episodeListCache
+	episodeHistory       episodeHistoryIndexCache
+	selectedSeries       *provider.SearchResult
+	mangaSourceIndex     int
+	selectedEpisode      *provider.Episode
+	resolved             *model.ResolvedMedia
 
 	searchQuery  string
 	usedQuery    string

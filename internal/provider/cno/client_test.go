@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"kari/internal/provider"
@@ -58,7 +59,7 @@ https://v.lumenbox.top/v/token/3840x2160/index.m3u8
 https://v.lumenbox.top/v/token/1920x1080/index.m3u8`
 	const subListJSON = `{"files":[{"id":"os-123","lang":"en","label":"English"},{"id":"os-456","lang":"es","label":"Spanish"}]}`
 
-	var sawVersionedHLS, sawSameOrigin bool
+	var sawVersionedHLS, sawSameOrigin atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/movie/6977":
@@ -68,9 +69,9 @@ https://v.lumenbox.top/v/token/1920x1080/index.m3u8`
 			http.NotFound(w, r)
 		case r.URL.Path == "/api/s/21/movie/6977":
 			if r.URL.Query().Get("v") == "9" {
-				sawVersionedHLS = true
+				sawVersionedHLS.Store(true)
 			}
-			sawSameOrigin = r.Header.Get("Sec-Fetch-Site") == "same-origin"
+			sawSameOrigin.Store(r.Header.Get("Sec-Fetch-Site") == "same-origin")
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			_, _ = w.Write([]byte(hlsManifest))
 		case strings.Contains(r.URL.Path, "/api/subs/list/movie/6977"):
@@ -92,10 +93,10 @@ https://v.lumenbox.top/v/token/1920x1080/index.m3u8`
 		t.Fatalf("ResolveSource failed: %v", err)
 	}
 
-	if !sawVersionedHLS {
+	if !sawVersionedHLS.Load() {
 		t.Error("HLS path from the detail listing was not used verbatim")
 	}
-	if !sawSameOrigin {
+	if !sawSameOrigin.Load() {
 		t.Error("HLS request must carry Sec-Fetch-Site: same-origin; the nodes reject cross-site-looking requests")
 	}
 	if len(sources) != 2 {

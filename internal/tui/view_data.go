@@ -75,16 +75,21 @@ func (m *modelImpl) collectResultsData(width, height int, accent lipgloss.Adapti
 		inputView, inputFocused = m.queryInput.View(), true
 	}
 
-	providerNames := make(map[string]string)
-	if m.registry != nil {
-		for _, r := range visible {
-			if r.Provider == "" {
-				continue
-			}
-			if _, ok := providerNames[r.Provider]; !ok {
-				providerNames[r.Provider] = m.registry.DisplayName(r.Provider)
+	providerNames := m.providerNamesCache
+	if !sameSearchResults(m.providerNamesSource, visible) || providerNames == nil {
+		providerNames = make(map[string]string)
+		if m.registry != nil {
+			for _, r := range visible {
+				if r.Provider == "" {
+					continue
+				}
+				if _, ok := providerNames[r.Provider]; !ok {
+					providerNames[r.Provider] = m.registry.DisplayName(r.Provider)
+				}
 			}
 		}
+		m.providerNamesCache = providerNames
+		m.providerNamesSource = visible
 	}
 
 	// The card's poster slot is sized from the unshrunken body height so the
@@ -116,7 +121,14 @@ func (m *modelImpl) collectResultsData(width, height int, accent lipgloss.Adapti
 	}
 
 	if m.appMode == provider.ModeLive {
-		guide := service.BuildLiveGuide(visible, pos, time.Now())
+		now := time.Now()
+		if m.liveGuideCacheAt.IsZero() || !sameSearchResults(m.liveGuideCacheSource, visible) || now.Sub(m.liveGuideCacheAt) >= time.Minute {
+			m.liveGuideCache = service.BuildLiveGuide(visible, -1, now)
+			m.liveGuideCacheSource = visible
+			m.liveGuideCacheAt = now
+		}
+		guide := m.liveGuideCache
+		guide.SelectedRow = guide.RowForResult(pos)
 		data.LiveGuide = &guide
 		data.LiveUpdatedAt = m.liveUpdatedAt
 		data.LiveSources = m.liveSources

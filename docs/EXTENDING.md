@@ -80,17 +80,13 @@ Add a factory descriptor to `DefaultProviders` in `internal/provider/defaults/de
 },
 ```
 
-### Step 4: Define Routing Strategy
+### Step 4: Routing (automatic)
 
-Add routing policies for the provider in `internal/provider/routes.go`:
-
-```go
-{Provider: "myprovider", Search: StrategyMerge, Sources: StrategyRace},
-```
-
-- `StrategyMerge`: Query simultaneously with other providers and combine results.
-- `StrategyFallback`: Query only when earlier priority providers fail.
-- `StrategyRace`: Query providers concurrently and pick the fastest valid stream.
+No routing table to edit. The registry builds each mode's `RoutePlan` from the
+provider's declared `Modes()` and capabilities (`EpisodeSource`, `MangaSource`,
+`StreamingProvider`, etc.). Search/playback routes fan out; manga routes use
+ordered fallback. Pick the right mode priorities and capabilities and the
+service/TUI will pick it up.
 
 ### Step 5: Write Tests
 

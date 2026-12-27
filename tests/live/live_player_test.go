@@ -3,6 +3,7 @@
 package live
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -27,16 +28,16 @@ func TestLiveMPVPlayback(t *testing.T) {
 			if !ok {
 				t.Skip("provider does not support playback")
 			}
-			verifier, _ := p.(provider.LiveStreamVerifier)
+			verifier, ok := p.(provider.LiveStreamVerifier)
+			if !ok {
+				t.Fatalf("live provider %q does not verify sources before playback", p.Name())
+			}
 			ctx := ctxWithTimeout(t)
 
 			results, err := p.Search(ctx, "", provider.ModeLive)
 			skipOnCatalogDrift(t, "search", err)
 
-			var (
-				chosen provider.MediaSource
-				title  string
-			)
+			verifiedAny := false
 			for _, pick := range results {
 				episodes, epErr := episodeSource.FetchEpisodes(ctx, pick)
 				if epErr != nil {
@@ -50,43 +51,43 @@ func TestLiveMPVPlayback(t *testing.T) {
 				if resolveErr != nil {
 					continue
 				}
+				sources = provider.FilterDirectSources(sources)
+				verified := make([]provider.MediaSource, 0, len(sources))
 				for _, src := range sources {
-					if verifier != nil {
-						if err := verifier.VerifyLiveStream(ctx, provider.ModeLive, src); err != nil {
-							continue
-						}
+					if verifier.VerifyLiveStream(ctx, provider.ModeLive, src) == nil {
+						verified = append(verified, src)
 					}
-					chosen, title = src, pick.Title
-					break
 				}
-				if chosen.URL != "" {
-					break
+				if len(verified) == 0 {
+					continue
+				}
+				verifiedAny = true
+				if err := playLiveSources(t, verified, pick.Title); err == nil {
+					return
+				} else {
+					t.Logf("MPV rejected the verified sources for %q: %v", pick.Title, err)
 				}
 			}
-			if chosen.URL == "" {
+			if !verifiedAny {
 				t.Skip("no verified source in the sampled catalog")
 			}
-			t.Logf("playing %q: %s", title, chosen.URL)
-			playLiveSource(t, chosen, title)
+			t.Fatal("MPV rejected every verified direct source in the live catalog")
 		})
 	}
 }
 
-// playLiveSource runs the production MPV player and waits for a progress
-// sample with real position/duration evidence before quitting.
-func playLiveSource(t *testing.T, src provider.MediaSource, title string) {
+// playLiveSources runs the production MPV player and waits for playback
+// evidence. Passing verified mirrors together lets MPV try its normal fallback
+// order when a reachable URL still fails at demux time.
+func playLiveSources(t *testing.T, sources []provider.MediaSource, title string) error {
 	t.Helper()
 	resolved := model.ResolvedMedia{
 		SeriesTitle: title,
 		MediaType:   provider.MediaTypeLive,
 		ContentMode: provider.ModeLive,
-		Playback:    []provider.MediaSource{src},
+		Playback:    sources,
 	}
 	_ = os.Remove(player.DefaultMPVSocketPath())
-	t.Cleanup(func() {
-		quitMPV(t)
-		time.Sleep(500 * time.Millisecond)
-	})
 
 	players := player.NewRegistry("mpv", player.SkipClients{}, player.SkipSettings{Provider: "off"})
 	progress := make(chan player.PlaybackProgress, 8)
@@ -109,20 +110,35 @@ func playLiveSource(t *testing.T, src provider.MediaSource, title string) {
 		case p := <-progress:
 			if p.PositionSecs > 1 || p.DurationSecs > 0 {
 				t.Logf("production player confirmed playback pos=%.1fs dur=%.1fs", p.PositionSecs, p.DurationSecs)
+				select {
+				case err := <-done:
+					if err != nil {
+						return fmt.Errorf("player exited after playback evidence: %w", err)
+					}
+					return nil
+				default:
+				}
 				quitMPV(t)
 				select {
 				case err := <-done:
-					t.Logf("player returned after quit err=%v", err)
+					if err != nil {
+						return fmt.Errorf("player quit after playback evidence: %w", err)
+					}
 				case <-time.After(15 * time.Second):
-					t.Log("player goroutine did not return within 15s of quit")
+					return fmt.Errorf("player did not return within 15s of quit")
 				}
-				return
+				return nil
 			}
 		case err := <-done:
-			t.Fatalf("player returned without playback: %v", err)
+			return fmt.Errorf("player returned without playback: %w", err)
 		case <-deadline:
 			quitMPV(t)
-			t.Fatal("no playback progress within 40s")
+			select {
+			case err := <-done:
+				return fmt.Errorf("no playback progress within 40s; player returned: %v", err)
+			case <-time.After(15 * time.Second):
+				return fmt.Errorf("no playback progress within 40s; player did not exit after quit")
+			}
 		}
 	}
 }

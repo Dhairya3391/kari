@@ -84,6 +84,28 @@ func TestVerifyLiveSourcesKeepsBatchWhenProbeInconclusive(t *testing.T) {
 	}
 }
 
+func TestVerifyLiveSourcesDropsDefiniteFailuresWhenSomeInconclusive(t *testing.T) {
+	verifier := &fakeLiveVerifier{verify: func(source provider.MediaSource) error {
+		switch source.URL {
+		case "https://dead.example/live.m3u8":
+			return errors.New("HTTP 403")
+		case "https://slow.example/live.m3u8":
+			return fmt.Errorf("probe: %w", context.DeadlineExceeded)
+		default:
+			return errors.New("unexpected source")
+		}
+	}}
+	sources := []provider.MediaSource{
+		{URL: "https://dead.example/live.m3u8"},
+		{URL: "https://slow.example/live.m3u8"},
+	}
+
+	kept := verifyLiveSources(context.Background(), provider.ModeLive, verifier, sources)
+	if len(kept) != 1 || kept[0].URL != "https://slow.example/live.m3u8" {
+		t.Fatalf("kept = %+v, want only the inconclusive row", kept)
+	}
+}
+
 func TestLiveTitleKey(t *testing.T) {
 	cases := map[string]string{
 		"Cartoon Network HD+":       "cartoon network",

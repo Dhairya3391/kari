@@ -43,6 +43,22 @@ func TestVerifyLiveStream(t *testing.T) {
 			_, _ = w.Write([]byte("<html>not a stream</html>"))
 		case "/bad.m3u8":
 			http.Error(w, "gone", http.StatusForbidden)
+		case "/enc.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=AES-128,URI=\"/key-ok\"\n#EXTINF:6.0,\nseg0.ts\n"))
+		case "/enc-badkey.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=AES-128,URI=\"/key-denied\"\n#EXTINF:6.0,\nseg0.ts\n"))
+		case "/enc-relativekey.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=AES-128,URI=\"keys/live.key\"\n#EXTINF:6.0,\nseg0.ts\n"))
+		case "/enc-none.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6.0,\nseg0.ts\n"))
+		case "/key-ok", "/keys/live.key":
+			_, _ = w.Write([]byte("0123456789abcdef"))
+		case "/key-denied":
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
 		case "/empty.mp4":
 			w.WriteHeader(http.StatusOK)
 		case "/video.mp4":
@@ -70,6 +86,10 @@ func TestVerifyLiveStream(t *testing.T) {
 		{name: "hls image segment", source: MediaSource{URL: server.URL + "/image.m3u8", Type: SourceTypeHLS}, wantErr: true},
 		{name: "hls html error page", source: MediaSource{URL: server.URL + "/html.m3u8", Type: SourceTypeHLS}, wantErr: true},
 		{name: "hls forbidden", source: MediaSource{URL: server.URL + "/bad.m3u8", Type: SourceTypeHLS}, wantErr: true},
+		{name: "hls encrypted with key", source: MediaSource{URL: server.URL + "/enc.m3u8", Type: SourceTypeHLS}},
+		{name: "hls encrypted with relative key", source: MediaSource{URL: server.URL + "/enc-relativekey.m3u8", Type: SourceTypeHLS}},
+		{name: "hls unencrypted key none", source: MediaSource{URL: server.URL + "/enc-none.m3u8", Type: SourceTypeHLS}},
+		{name: "hls encrypted key denied", source: MediaSource{URL: server.URL + "/enc-badkey.m3u8", Type: SourceTypeHLS}, wantErr: true},
 		{name: "empty body", source: MediaSource{URL: server.URL + "/empty.mp4", Type: SourceTypeMP4}, wantErr: true},
 		{name: "direct mp4", source: MediaSource{URL: server.URL + "/video.mp4", Type: SourceTypeMP4}},
 		{name: "empty url", source: MediaSource{}, wantErr: true},
@@ -120,6 +140,43 @@ func TestVerifyLiveStream(t *testing.T) {
 	}
 	if got := seenHeaders.Get("Origin"); got != "" {
 		t.Errorf("Origin = %q, want empty", got)
+	}
+}
+
+func TestVerifyLiveStreamSendsSourceExtraHeaders(t *testing.T) {
+	var seen http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Clone()
+		if r.Header.Get("Authorization") != "TOKEN123" || r.Header.Get("Origin") != "https://origin.example" {
+			http.Error(w, "authorization header missing", http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/live.m3u8":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg.ts\n"))
+		case "/seg.ts":
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write([]byte("\x47\x40\x00\x10"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	source := MediaSource{
+		URL:          server.URL + "/live.m3u8",
+		Type:         SourceTypeHLS,
+		ExtraHeaders: map[string]string{"Authorization": "TOKEN123", "Origin": "https://origin.example"},
+	}
+	if err := VerifyLiveStream(context.Background(), server.Client(), source); err != nil {
+		t.Fatalf("VerifyLiveStream: %v", err)
+	}
+	if got := seen.Get("Authorization"); got != "TOKEN123" {
+		t.Errorf("Authorization = %q, want TOKEN123", got)
+	}
+	if got := seen.Get("Origin"); got != "https://origin.example" {
+		t.Errorf("Origin = %q, want https://origin.example", got)
 	}
 }
 

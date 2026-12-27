@@ -136,6 +136,15 @@ func newLiveProbeRequest(ctx context.Context, source MediaSource, rawURL string,
 	if cookie := strings.TrimSpace(source.CookieHeader); cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
+	// Probe with every extra header the source declares (for example Origin
+	// or Authorization) so a lane that only plays with those headers is not
+	// rejected before the player ever opens it. Caller-supplied extra headers
+	// win over the source's own.
+	for name, value := range source.ExtraHeaders {
+		if name != "" && value != "" {
+			req.Header.Set(name, value)
+		}
+	}
 	for name, value := range extra {
 		if name != "" && value != "" {
 			req.Header.Set(name, value)
@@ -176,6 +185,11 @@ func verifyHLSPlaylist(ctx context.Context, hc *http.Client, source MediaSource,
 		}
 	}
 
+	if keyURL := hlsKeyURL(mediaURL, mediaBody); keyURL != "" {
+		if err := probeLiveKey(ctx, hc, source, keyURL, extra); err != nil {
+			return fmt.Errorf("verify live stream: key: %w", err)
+		}
+	}
 	segmentURL := firstHLSSegmentURL(mediaURL, mediaBody)
 	if segmentURL == "" {
 		return nil
@@ -184,6 +198,69 @@ func verifyHLSPlaylist(ctx context.Context, hc *http.Client, source MediaSource,
 		return fmt.Errorf("verify live stream: first segment: %w", err)
 	}
 	return nil
+}
+
+// probeLiveKey checks that an AES-128 HLS decryption key can be fetched. An
+// encrypted playlist whose key endpoint rejects access loads its manifest and
+// segments but fails in the player when it tries to decrypt them, so the key
+// is part of playability.
+func probeLiveKey(ctx context.Context, hc *http.Client, source MediaSource, keyURL string, extra map[string]string) error {
+	probe, err := probeLiveURL(ctx, hc, source, keyURL, extra)
+	if err != nil {
+		return err
+	}
+	if len(probe.body) != 16 {
+		return fmt.Errorf("expected a 16-byte AES key, got %d bytes", len(probe.body))
+	}
+	return nil
+}
+
+// hlsKeyURL returns the resolved URL of the first encryption key declared by
+// a media playlist, or an empty string when the playlist is unencrypted.
+func hlsKeyURL(baseURL string, body []byte) string {
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#EXT-X-KEY:") {
+			continue
+		}
+		attrs := strings.TrimPrefix(line, "#EXT-X-KEY:")
+		method := hlsAttributeValue(attrs, "METHOD")
+		if method == "" || strings.EqualFold(method, "NONE") {
+			continue
+		}
+		if uri := hlsAttributeValue(attrs, "URI"); uri != "" {
+			return resolveHLSURL(baseURL, uri)
+		}
+	}
+	return ""
+}
+
+// hlsAttributeValue returns the value of one HLS attribute, stripping the
+// optional quotes. Quoted values may contain commas, so splitting the whole
+// attribute list is not safe.
+func hlsAttributeValue(attrs, name string) string {
+	needle := name + "="
+	for i := 0; i+len(needle) <= len(attrs); i++ {
+		if i > 0 && attrs[i-1] != ',' {
+			continue
+		}
+		if !strings.EqualFold(attrs[i:i+len(needle)], needle) {
+			continue
+		}
+		rest := strings.TrimSpace(attrs[i+len(needle):])
+		if strings.HasPrefix(rest, "\"") {
+			rest = rest[1:]
+			if end := strings.IndexByte(rest, '"'); end >= 0 {
+				return rest[:end]
+			}
+			return ""
+		}
+		if end := strings.IndexByte(rest, ','); end >= 0 {
+			return strings.TrimSpace(rest[:end])
+		}
+		return strings.TrimSpace(rest)
+	}
+	return ""
 }
 
 // probeLiveSegment checks that the first media segment can actually be

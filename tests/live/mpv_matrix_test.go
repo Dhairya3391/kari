@@ -71,6 +71,7 @@ var mpvMatrixCases = []mpvMatrixCase{
 	// Anime providers.
 	{provider: "miruro", mode: provider.ModeAnime, query: "Naruto"},
 	{provider: "anidream", mode: provider.ModeAnime, query: "Naruto"},
+	{provider: "anivault", mode: provider.ModeAnime, query: "Naruto"},
 	{provider: "vidrift", mode: provider.ModeAnime, query: "Naruto"},
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"sync/atomic"
 
 	"kari/internal/logging"
 	"kari/internal/provider"
@@ -22,11 +21,12 @@ const (
 )
 
 // verifyLiveSources probes sources through the provider's declared verifier
-// and keeps the reachable rows in their original order. When every probe fails
-// for a definite reason (refused connection, HTTP error, invalid playlist) the
-// batch is dropped so the service can try another provider or report the
-// channel as unavailable. Inconclusive probes (timeout or cancellation) keep
-// the original batch: a slow or geo-restricted probe is not proof of death.
+// and keeps the reachable rows in their original order. When no source is
+// reachable, rows that failed for a definite reason (refused connection, HTTP
+// error, invalid playlist) are dropped; only inconclusive rows (timeout or
+// cancellation) are kept because a slow or geo-restricted probe is not proof
+// of death. When no row is even inconclusive the batch is dropped so the
+// service can try another provider or report the channel as unavailable.
 // Providers without the capability pass through untouched.
 func verifyLiveSources(ctx context.Context, mode provider.ContentType, verifier provider.LiveStreamVerifier, sources []provider.MediaSource) []provider.MediaSource {
 	if len(sources) == 0 {
@@ -35,8 +35,9 @@ func verifyLiveSources(ctx context.Context, mode provider.ContentType, verifier 
 	ctx, cancel := context.WithTimeout(ctx, liveVerifyTimeout)
 	defer cancel()
 
+	// Each goroutine writes only its own slot, so the slices need no lock.
 	reachable := make([]bool, len(sources))
-	var inconclusive atomic.Bool
+	unproven := make([]bool, len(sources))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, liveVerifyParallelism)
 	for i := range sources {
@@ -46,12 +47,13 @@ func verifyLiveSources(ctx context.Context, mode provider.ContentType, verifier 
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
+				unproven[i] = true
 				return
 			}
 			defer func() { <-sem }()
 			if err := verifier.VerifyLiveStream(ctx, mode, sources[i]); err != nil {
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-					inconclusive.Store(true)
+					unproven[i] = true
 				}
 				mediaLog.Debug("live source failed verification", "url", logging.Redact(sources[i].URL), "err", err)
 				return
@@ -67,16 +69,23 @@ func verifyLiveSources(ctx context.Context, mode provider.ContentType, verifier 
 			verified = append(verified, sources[i])
 		}
 	}
-	if len(verified) == 0 {
-		if inconclusive.Load() {
-			mediaLog.Debug("live verification inconclusive; keeping unverified rows", "sources", len(sources))
-			return sources
+	if len(verified) > 0 {
+		if dropped := len(sources) - len(verified); dropped > 0 {
+			mediaLog.Debug("dropped unreachable live sources", "kept", len(verified), "dropped", dropped)
 		}
-		mediaLog.Debug("no live source passed verification; dropping batch", "sources", len(sources))
-		return nil
+		return verified
 	}
-	if dropped := len(sources) - len(verified); dropped > 0 {
-		mediaLog.Debug("dropped unreachable live sources", "kept", len(verified), "dropped", dropped)
+
+	var inconclusive []provider.MediaSource
+	for i, ok := range unproven {
+		if ok {
+			inconclusive = append(inconclusive, sources[i])
+		}
 	}
-	return verified
+	if len(inconclusive) > 0 {
+		mediaLog.Debug("live verification inconclusive; keeping unproven rows", "kept", len(inconclusive), "dropped", len(sources)-len(inconclusive))
+		return inconclusive
+	}
+	mediaLog.Debug("no live source passed verification; dropping batch", "sources", len(sources))
+	return nil
 }

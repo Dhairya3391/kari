@@ -37,6 +37,14 @@ func TestBuildLiveGuideSectionsAndCategories(t *testing.T) {
 	if guide.SelectedRow < 0 || guide.Rows[guide.SelectedRow].Index != 1 {
 		t.Fatalf("SelectedRow = %d, want the row for result 1", guide.SelectedRow)
 	}
+	for resultIndex, rowIndex := range []int{0, 1, 2, 3, 5, 6} {
+		if got := guide.RowForResult(resultIndex); got != rowIndex {
+			t.Errorf("RowForResult(%d) = %d, want %d", resultIndex, got, rowIndex)
+		}
+	}
+	if got := guide.RowForResult(len(results)); got != -1 {
+		t.Errorf("RowForResult(out of range) = %d, want -1", got)
+	}
 
 	var categories []string
 	for _, row := range guide.Rows {
@@ -56,6 +64,36 @@ func TestBuildLiveGuideSectionsAndCategories(t *testing.T) {
 		if categories[i] != want[i] {
 			t.Errorf("category %d = %q, want %q", i, categories[i], want[i])
 		}
+	}
+}
+
+func TestBuildLiveGuideHonorsDeclaredEndTime(t *testing.T) {
+	now := time.Date(2026, time.June, 15, 20, 0, 0, 0, time.Local)
+	results := []provider.SearchResult{
+		{
+			Title:    "Long cricket match",
+			Group:    "Cricket",
+			Live:     true,
+			StartsAt: now.Add(-6 * time.Hour),
+			EndsAt:   now.Add(time.Hour),
+		},
+		{
+			Title:    "Finished match",
+			Group:    "Cricket",
+			StartsAt: now.Add(-6 * time.Hour),
+			EndsAt:   now.Add(-time.Hour),
+		},
+	}
+	SortLiveResults(results, now)
+	guide := BuildLiveGuide(results, 0, now)
+	if guide.Counts.Now != 1 || guide.Counts.Upcoming != 1 {
+		t.Fatalf("Counts = %+v, want now=1 upcoming=1", guide.Counts)
+	}
+	if results[0].Title != "Long cricket match" {
+		t.Fatalf("airing event not first: %+v", results[0])
+	}
+	if got := guide.Sections[0]; got.Kind != LiveSectionNow || got.Count != 1 {
+		t.Errorf("first section = %+v", got)
 	}
 }
 

@@ -616,29 +616,48 @@ func TestFetchEpisodesUsesFastestAvailableProvider(t *testing.T) {
 }
 
 func TestCanonicalAnimeEpisodeTitlesComeFromProviderCapability(t *testing.T) {
-	names := &titleStub{availStub: availStub{name: "mirlike"}, titles: map[int]string{6: "Canonical episode title"}}
+	names := &titleStub{
+		availStub: availStub{
+			name: "mirlike",
+			eps:  []provider.Episode{{Episode: 6, Title: "Streaming-provider title", Audio: provider.AudioDub}},
+		},
+		titles: map[int]string{6: "Canonical episode title"},
+	}
 	svc := NewMediaService(newTestRegistry(names))
-	series := provider.SearchResult{Title: "T", ID: "105310", Provider: "mirlike", Type: provider.ModeAnime}
+	series := provider.SearchResult{
+		Title: "T", ID: "105310", Provider: "mirlike",
+		Type: provider.ModeAnime, MediaType: provider.MediaTypeAnime,
+	}
 
-	got := svc.applyCanonicalEpisodeTitles(context.Background(), provider.ModeAnime, series,
-		[]provider.Episode{{Episode: 6, Title: "Streaming-provider title", Audio: provider.AudioDub}})
+	got, err := svc.FetchEpisodes(context.Background(), provider.ModeAnime, series, provider.AudioDub)
+	if err != nil {
+		t.Fatalf("FetchEpisodes: %v", err)
+	}
 	if len(got) != 1 || got[0].Title != "Canonical episode title" || got[0].ID != "" {
 		t.Fatalf("episodes = %+v", got)
 	}
-	// Cached per series: the second application must not re-query providers.
-	svc.applyCanonicalEpisodeTitles(context.Background(), provider.ModeAnime, series,
-		[]provider.Episode{{Episode: 6, Title: "Streaming-provider title"}})
+	// Episode and title caches keep the second request from re-querying providers.
+	if _, err := svc.FetchEpisodes(context.Background(), provider.ModeAnime, series, provider.AudioDub); err != nil {
+		t.Fatalf("cached FetchEpisodes: %v", err)
+	}
 	if names.calls != 1 {
 		t.Errorf("provider called %d times, want 1 via cache", names.calls)
 	}
 }
 
 func TestCanonicalAnimeEpisodeTitlesAvoidUnverifiedProviderNames(t *testing.T) {
-	svc := NewMediaService(newTestRegistry())
-	episodes := []provider.Episode{{Episode: 6, Title: "Possibly wrong title"}}
-	got := svc.applyCanonicalEpisodeTitles(context.Background(), provider.ModeAnime, provider.SearchResult{
-		MediaType: provider.MediaTypeAnime,
-	}, episodes)
+	origin := &availStub{
+		name:  "origin",
+		fetch: []provider.Episode{{Episode: 6, Title: "Possibly wrong title"}},
+	}
+	svc := NewMediaService(newTestRegistry(origin))
+	got, err := svc.FetchEpisodes(context.Background(), provider.ModeAnime, provider.SearchResult{
+		Title: "T", ID: "105310", Provider: "origin",
+		Type: provider.ModeAnime, MediaType: provider.MediaTypeAnime,
+	}, "")
+	if err != nil {
+		t.Fatalf("FetchEpisodes: %v", err)
+	}
 	if len(got) != 1 || got[0].Title != "Episode 06" {
 		t.Fatalf("episodes = %+v, want a neutral title", got)
 	}

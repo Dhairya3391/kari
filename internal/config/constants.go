@@ -60,6 +60,28 @@ const (
 	// SvelteKit deployment while www.miruro.cx hosts the React/API v1 SPA.
 	MiruroBase = "https://miruro.cx"
 
+	// AnimetsuAPIBase is Animetsu's Anime catalog API root. Search,
+	// episode listings, server discovery, and playback all ride its
+	// /v2/api/anime endpoints.
+	AnimetsuAPIBase = "https://api.animetsu.site"
+	// AnimetsuReferer is the site origin Animetsu's API requests and
+	// proxied assets expect; proxied upstream URLs also carry each
+	// server's own Referer from the API response.
+	AnimetsuReferer = "https://animetsu.me/"
+
+	// AniVaultBase is the AniVault anime site (https://www.anivault.co).
+	// Its /api endpoints serve Hoshika catalog search, episode metadata, and
+	// the per-episode stream lanes.
+	AniVaultBase = "https://www.anivault.co"
+	// AniVaultReferer is sent on AniVault API requests; the site gates its
+	// JSON endpoints on its own origin.
+	AniVaultReferer = "https://www.anivault.co/"
+
+	// XanimeBase is the Xanime web application (https://xanime.me).
+	// Catalog, episode lists, and playback resolve through its /z2 GraphQL endpoint.
+	XanimeBase = "https://xanime.me"
+	// XanimeReferer is sent on Xanime API and media requests.
+	XanimeReferer = "https://xanime.me/"
 	// PenguBase is PenguPlay's aggregator host. Its stream resource lives under
 	// a path segment carrying the bundled access token.
 	PenguBase = "https://pengu.uk"
@@ -196,6 +218,9 @@ const (
 	// Way2MoviesOrigin is the site origin the scraper authorizes.
 	Way2MoviesOrigin = "https://way2movies.vip"
 
+	// DramaHQBase is the DramaHQ site origin and API host.
+	DramaHQBase = "https://dramahq.to"
+
 	// BingrSiteBase is Bingr's current web application (https://bingr.st).
 	// Its watch pages embed a short-lived sealed payload holding the streams
 	// that replaced the retired shard API on api.bingr.st.
@@ -249,6 +274,10 @@ const (
 	// FamelackTVCountriesURL maps ISO country codes to display names.
 	FamelackTVCountriesURL = FamelackDataBase + "/tv/countries_metadata.json"
 )
+
+// SportzXBaseURL is the current SportzX live sports API host. Every endpoint
+// answers with an encrypted payload that the sportzx provider decodes.
+const SportzXBaseURL = "https://us.bandspx.com"
 
 // DefaultTMDBAPIKeys are the bundled fallback keys; TMDB_API_KEY env var
 // replaces the whole list when set.

@@ -62,6 +62,16 @@ type LiveGuide struct {
 	Counts      LiveCounts
 	Total       int
 	SelectedRow int // flat row position of the selected result, or -1
+	resultRows  []int
+}
+
+// RowForResult returns the guide row for a source result, or -1 when the
+// result is not part of the guide.
+func (g LiveGuide) RowForResult(index int) int {
+	if index < 0 || index >= len(g.resultRows) {
+		return -1
+	}
+	return g.resultRows[index]
 }
 
 // BuildLiveGuide partitions results into temporal sections and interleaves
@@ -69,7 +79,10 @@ type LiveGuide struct {
 // heading never reorders the list beneath the selection. A single now value
 // classifies every result, keeping one frame internally consistent.
 func BuildLiveGuide(results []provider.SearchResult, selected int, now time.Time) LiveGuide {
-	guide := LiveGuide{Total: len(results), SelectedRow: -1}
+	guide := LiveGuide{Total: len(results), SelectedRow: -1, resultRows: make([]int, len(results))}
+	for i := range guide.resultRows {
+		guide.resultRows[i] = -1
+	}
 	bySection := make([][]int, 3)
 
 	for i := range results {
@@ -123,6 +136,7 @@ func BuildLiveGuide(results []provider.SearchResult, selected int, now time.Time
 				Index:   idx,
 				Section: kind,
 			})
+			guide.resultRows[idx] = len(guide.Rows) - 1
 			if idx == selected {
 				guide.SelectedRow = len(guide.Rows) - 1
 			}

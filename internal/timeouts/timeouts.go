@@ -118,6 +118,10 @@ const (
 	LiveVerify      = 7 * time.Second
 	LiveMirror      = 10500 * time.Millisecond
 	LiveMirrorGrace = 1750 * time.Millisecond
+	// LiveAvailability bounds the background pass that hides live items
+	// whose lanes are all dead. It runs off the search path, so it can wait
+	// for every result probe to finish.
+	LiveAvailability = 2 * time.Minute
 )
 
 // Shared HTTP client budget. Direct API calls measured 0.5-1.8s; 10s * 1.75

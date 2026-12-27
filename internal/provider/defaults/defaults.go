@@ -9,11 +9,14 @@ import (
 	"kari/internal/provider"
 	"kari/internal/provider/a11"
 	"kari/internal/provider/anidream"
+	"kari/internal/provider/animetsu"
+	"kari/internal/provider/anivault"
 	"kari/internal/provider/atsu"
 	"kari/internal/provider/bingr"
 	"kari/internal/provider/catflix"
 	"kari/internal/provider/cinejoy"
 	"kari/internal/provider/cno"
+	"kari/internal/provider/dramahq"
 	"kari/internal/provider/famelack"
 	"kari/internal/provider/flystream"
 	"kari/internal/provider/jellyfin"
@@ -23,6 +26,7 @@ import (
 	"kari/internal/provider/moviebox"
 	"kari/internal/provider/movysx"
 	"kari/internal/provider/pengu"
+	"kari/internal/provider/sportzx"
 	"kari/internal/provider/stremioaddon"
 	"kari/internal/provider/videasy"
 	"kari/internal/provider/vidgold"
@@ -32,6 +36,7 @@ import (
 	"kari/internal/provider/vyla"
 	"kari/internal/provider/way2movies"
 	"kari/internal/provider/weebcentral"
+	"kari/internal/provider/xanime"
 	"kari/internal/tmdb"
 )
 
@@ -50,6 +55,24 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "moviebox",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return moviebox.NewClient(d.KeyPool)
+		},
+	},
+	{
+		ID: "animetsu",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return animetsu.NewClient()
+		},
+	},
+	{
+		ID: "anivault",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return anivault.NewClient()
+		},
+	},
+	{
+		ID: "xanime",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return xanime.NewClient()
 		},
 	},
 	{
@@ -187,6 +210,18 @@ var DefaultProviders = []provider.Descriptor{
 		ID: "flystream",
 		Factory: func(d provider.Deps) (provider.Provider, error) {
 			return flystream.NewClient(d.KeyPool)
+		},
+	},
+	{
+		ID: "sportzx",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return sportzx.NewClient()
+		},
+	},
+	{
+		ID: "dramahq",
+		Factory: func(d provider.Deps) (provider.Provider, error) {
+			return dramahq.NewClient()
 		},
 	},
 }

@@ -372,6 +372,13 @@ func (m *modelImpl) triggerPreviewDetails() tea.Cmd {
 	if m.posterClient == nil {
 		return nil
 	}
+	// Live events and channels have no catalog plot or rating. Looking them up
+	// by title matches unrelated films and shows the wrong synopsis on screen.
+	if (m.resolved != nil && m.resolved.IsLive()) ||
+		(m.selectedSeries != nil && m.selectedSeries.Type == provider.ModeLive) {
+		m.previewOverview, m.previewGenres, m.previewRating = "", nil, ""
+		return nil
+	}
 	opID := m.previewPosterOpID
 	tmdbID, mediaType, title := 0, "", ""
 	if m.resolved != nil {

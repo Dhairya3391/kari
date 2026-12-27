@@ -198,17 +198,6 @@ func (s *MediaService) namedEpisodeRoster(
 	return nil, false
 }
 
-func (s *MediaService) applyCanonicalEpisodeTitles(ctx context.Context, mode provider.ContentType, series provider.SearchResult, episodes []provider.Episode) []provider.Episode {
-	if mode != provider.ModeAnime || series.MediaType == provider.MediaTypeMovie {
-		return episodes
-	}
-	if len(episodes) == 0 {
-		return episodes
-	}
-	lookup := s.lookupCanonicalEpisodeTitles(ctx, mode, series)
-	return s.applyEpisodeTitleLookup(series, episodes, lookup)
-}
-
 type episodeTitleLookup struct {
 	titles   map[int]string
 	cacheKey string

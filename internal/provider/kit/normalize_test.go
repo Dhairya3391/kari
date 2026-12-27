@@ -242,9 +242,13 @@ func TestDedupeSources(t *testing.T) {
 		{URL: "", Quality: "junk"},
 		{URL: "https://a/x.m3u8?token=1", Quality: "1080p"},
 		{URL: "https://a/x.m3u8?token=2", Quality: "1080p"},
+		{URL: "https://a/x.m3u8?token=1", Quality: "1080p", Subtitles: []provider.SubtitleOption{{URL: "https://sub", Language: "en"}}, SkipTimes: &provider.SkipTimes{OpStart: 0, OpEnd: 90, EdStart: -1, EdEnd: -1, RecapStart: -1, RecapEnd: -1, PreviewStart: -1, PreviewEnd: -1}},
 	}
 	out := DedupeSources(in)
 	if len(out) != 3 {
 		t.Fatalf("dedupe = %d sources, want 3 (query strings significant): %+v", len(out), out)
+	}
+	if len(out[1].Subtitles) != 1 || out[1].SkipTimes == nil {
+		t.Fatalf("duplicate metadata not merged: %+v", out[1])
 	}
 }

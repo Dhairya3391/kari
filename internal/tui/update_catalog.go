@@ -69,6 +69,11 @@ func (m *modelImpl) onSearchDone(msg searchDoneMsg) (tea.Model, tea.Cmd) {
 	}
 	m.setStatus(statusInfo, "")
 	cmds := []tea.Cmd{m.triggerSearchPoster(m.selectedSeriesIndex())}
+	if m.appMode == provider.ModeLive {
+		if cmd := m.liveAvailabilityCmd(msg.opID, msg.results); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
 	if m.appMode == provider.ModeManga {
 		if idx := m.selectedSeriesIndex(); idx >= 0 && idx < len(m.seriesResults) && m.isMangaProvider(m.seriesResults[idx].Provider) {
 			if prefetch := m.prefetchMangaChaptersCmd(m.seriesResults[idx]); prefetch != nil {
@@ -77,6 +82,54 @@ func (m *modelImpl) onSearchDone(msg searchDoneMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, tea.Batch(cmds...)
+}
+
+// onLiveAvailabilityDone hides live results whose sources all failed the
+// playability check. The cursor stays on the same result when it survives and
+// falls back to the first remaining row otherwise.
+func (m *modelImpl) onLiveAvailabilityDone(msg liveAvailabilityMsg) (tea.Model, tea.Cmd) {
+	if msg.opID != m.searchOpID || m.appMode != provider.ModeLive {
+		return m, nil
+	}
+	if len(msg.results) == len(m.seriesResults) {
+		return m, nil
+	}
+	selectedID := ""
+	if idx := m.selectedSeriesIndex(); idx >= 0 && idx < len(m.seriesResults) {
+		selectedID = m.seriesResults[idx].ID
+	}
+	hidden := len(m.seriesResults) - len(msg.results)
+	logging.Info("live availability filter applied", "kept", len(msg.results), "hidden", hidden)
+
+	m.allSeriesResults = append([]provider.SearchResult(nil), msg.results...)
+	m.seriesResults = append([]provider.SearchResult(nil), msg.results...)
+	m.liveUpdatedAt = time.Now()
+	m.liveSources = distinctProviderCount(m.seriesResults)
+	m.seriesFilterCache.valid = false
+	m.searchIndex = 0
+	if len(m.seriesResults) == 0 {
+		m.seriesList.SetItems(nil)
+		m.clearLivePoster()
+		m.setStatus(statusWarn, "No live streams are working right now — press r to refresh")
+		return m, nil
+	}
+	visible, idxs := m.visibleSeriesResults()
+	m.seriesList.SetItems(seriesToItemsIndexed(visible, idxs))
+	selectedPos := 0
+	if len(idxs) > 0 {
+		m.searchIndex = idxs[0]
+	}
+	for pos, idx := range idxs {
+		if m.seriesResults[idx].ID == selectedID {
+			m.searchIndex = idx
+			selectedPos = pos
+			break
+		}
+	}
+	if len(idxs) > 0 {
+		m.seriesList.Select(selectedPos)
+	}
+	return m, m.triggerSearchPoster(m.selectedSeriesIndex())
 }
 
 func (m *modelImpl) onEpisodesDone(msg episodesDoneMsg) (tea.Model, tea.Cmd) {

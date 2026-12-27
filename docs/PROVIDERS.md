@@ -1,37 +1,28 @@
-# Providers — facts (Phase A)
+# Providers — facts
 
-> Generated from code reading + `go vet`/`go test` baseline (2026-09-21).
-> KARI_AUDIT.md and docs/KARI_REFACTOR_PLAN.md are absent from the repo, so
-> this file documents current behavior as measured. The new
-> `media.Kind / Catalog / Sourcer / Streamer / Reader` interfaces in
-> `internal/provider/provider.go` (MediaSource/routes) and `internal/model/kind.go` (Kind/KindSpec)
-> exist but no provider implements them yet; all live paths use the legacy
-> `provider.Provider` contract (`internal/provider/provider.go:209-215`).
-> No domain unification is done here per task rules.
-> Secrets redacted: domains only, never full stream URLs.
+> Living reference for provider behavior. Verify against code when changing a
+> provider; line numbers drift. Secrets redacted: domains only, never full
+> stream URLs.
 
-## 0. Registration (single source today)
+## 0. Registration (single source)
 
-- `internal/provider/defaults/defaults.go` is the only registration
-  list: `movysx, moviebox, miruro, pengu, kartoons, catflix, cinejoy, vidgold, cno, vidora, vidrift, vumeto, kissbae, bingr, anidream, weebcentral, famelack, a11, vyla, atsu, way2movies, flystream` plus config-gated `jellyfin`.
-- `jellyfin.When` gates on `JellyfinURL && JellyfinAPIKey`
-  (`defaults.go:125-127`); factory failure skips with log, never fatal
-  (`defaults.go:185-189`).
-- `Registry.ProvidersForMode` filters by `Modes()` + stable sort by
-  `Priority` lower-first (`registry.go:24-54`).
+- `internal/provider/defaults/defaults.go` is the only registration list.
+  Current entries: `movysx, moviebox, animetsu, anivault, xanime, miruro, pengu, kartoons, catflix, cinejoy, vidgold, cno, vidora, videasy, vidrift, vumeto, kissbae, bingr, anidream, weebcentral, famelack, a11, vyla, atsu, way2movies, flystream, sportzx, dramahq` plus config-gated `jellyfin` (and user-configured Stremio addons registered at runtime).
+- `jellyfin.When` gates on `JellyfinURL && JellyfinAPIKey`; a factory failure
+  is logged and skipped (never fatal).
+- `Registry.ProvidersForMode` filters by `Modes()` and sorts by `Priority`
+  lower-first. `Registry.PlanForMode` builds the `RoutePlan` used by services
+  (no hand-maintained route table).
 
-Declared modes/priorities:
+Declared modes/priorities (see each provider's `Modes()`):
 
-| mode | providers (priority) | evidence |
+| mode | providers (priority) | notes |
 | --- | --- | --- |
-| anime | anidream P2, miruro P2, vidrift P2 | each provider's `client.go` `Modes()` |
-| movies/tv/cartoon | movysx P2, moviebox P2, pengu P2, kartoons P2, catflix P2, cinejoy P2, cno P2, vidgold P2, vidora P2, vidrift P2, vumeto P2, kissbae P2, bingr P2, way2movies P2, flystream P2, a11 P10, vyla P15 | each provider's `client.go` `Modes()` |
-| live | famelack P2 (live TV only), pengu P2 (sports events + PenguTV channels) | each provider's `client.go` `Modes()` |
-| reading (internal mode `manga`) | weebcentral P1, anidream P2, atsu P2 | `weebcentral`, `anidream`, `atsu` `Modes()` |
-| jellyfin | jellyfin P1 only | `jellyfin/client.go:55-59` |
-
-Cartoon search reuses TMDB multi-search + genre-16 filter via streambase
-(`streambase/base.go:52-66,114-169`).
+| anime | animetsu P2, anivault P2, xanime P2, miruro P2, anidream P2, vidrift P2, dramahq P2 | AniList-keyed anime providers support cross-provider resolution by AniList/TMDB ids where available |
+| movies/tv/cartoon | movysx P2, moviebox P2, pengu P2, kartoons P2, catflix P2, cinejoy P2, cno P2, vidgold P2, vidora P2, videasy P2, vidrift P2, vumeto P2, kissbae P2, bingr P2, way2movies P2, flystream P2, dramahq P2, a11 P10, vyla P15 | TMDB-keyed providers resolve by TMDB id; cartoon search also uses TMDB genre-16 filtering in streambase-backed providers |
+| live | famelack P2 (live TV), pengu P2 (sports/events + channels), sportzx P3 (sports events/channels) | live results carry `Live`/`StartsAt`/`Group` metadata |
+| reading (internal mode `manga`) | weebcentral P1, anidream P2, atsu P2 | manga/reading providers implement `MangaSource` |
+| jellyfin | jellyfin P1 | enabled only when Jellyfin URL+API key are configured |
 
 ## 1. Current routing
 
@@ -79,7 +70,8 @@ Cartoon search reuses TMDB multi-search + genre-16 filter via streambase
 - Cross-provider ID (`241-263`): other-provider uses `series.TMDBID` if
   `>0`, else anime reuses `series.ID`, else skips provider silently.
   `tmdbID = series.TMDBID || episode.TMDBID || Atoi(series.ID)`.
-  No provider-name translation: all anime providers are AniList-keyed.
+  Cross-provider resolution relies on shared IDs (TMDB/AniList) carried on
+  results; providers keep their own native IDs for same-provider flows.
 - Streaming providers implement `StreamingProvider` and publish incremental
   source batches through `ResolveStream`; other providers go through
   `ResolveSource` wrapped as a 1-item chan.
@@ -278,13 +270,12 @@ ErrNoSources, ErrNotFound, ErrAuthRequired, ErrRateLimited`.
 
 ## 7. Operating rules (enforced in code)
 
-- Routing comes only from `internal/provider/routes.go` (Kind →
-  []Route, Merge/Fallback/Race/Single; search ≤8s, sources ≤12s,
-  plus the overall deadline). Registry, MediaService and the TUI read
-  the table; no provider-name switches in service or tui. Sort
-  preference is data too (`BoostRank`/`PreferredResolvers`):
-  movies/tv/cartoon prefer Movy.sx —
-  movy-first is a routing-table fact, not a code branch.
+- Routing comes from `Registry.PlanForMode` (`internal/provider/route_plan.go`):
+  routes are built from registered mode priorities and declared capabilities
+  (search/playback fan-out, manga fallback). Registry, MediaService and the TUI
+  consume the plan; no hand-maintained provider-name route table and no
+  provider-name switches in service or TUI. Sort preference is data
+  (`BoostRank`/`PreferredResolvers`), not a code branch.
 - Idempotent loads: one media pipeline at a time. `guardLoad`
   (`internal/tui/load_guard.go`) refuses a new user-initiated load
   while anything runs, naming what runs ("Please wait — resolving
@@ -321,18 +312,18 @@ ErrNoSources, ErrNotFound, ErrAuthRequired, ErrRateLimited`.
 
 ## 8. How to fix a provider / add a provider (current)
 
-- Fix: point `NewClientWithBaseURL` at `httptest` fake or re-record live;
-  run `go test ./internal/provider/<name>/…`; live path
-  `go test -tags live ./tests/live -run 'TestProviderPipeline/<mode>/<name>'`.
+- Fix: point `NewClientWithBaseURL` (or the provider's base constructor) at an
+  `httptest` fake or re-record live; run `go test ./internal/provider/<name>/…`;
+  live path `go test -tags live ./tests/live -run 'TestProviderPipeline/<mode>/<name>'`.
   Offline harness: `internal/provider/providertest` (redacting replay,
-  scripted Fake, `Run` contract suite, Chaos transport). Reference
-  rollout: `internal/provider/jellyfin/contract_fixture_test.go`
-  (fake API). Playability: 1 KB probes (HLS chain or MP4 range;
-  TS 0x47 / ftyp / EBML / EXT-X-KEY accepted), domains only in reports.
+  scripted Fake, `Run` contract suite, Chaos transport). Reference rollout:
+  `internal/provider/jellyfin/contract_fixture_test.go` (fake API).
+  Playability: 1 KB probes (HLS chain or MP4 range; TS 0x47 / ftyp / EBML /
+  EXT-X-KEY accepted), domains only in reports.
 - Add: constants in `config/constants.go`, package under
   `internal/provider/<name>/` with private API types + `Provider` (+
-  optional `AudioLanguagesSource/MovieEpisodeFlow/FeatureSource/
-  StreamingProvider/Presenter` + guards), one `Descriptor` in
-  `defaults.go:37-156`, one `Route` row in `routes.go`, fixtures +
-  `providertest.Run`. Registry/TUI pick it up; verify with
-  `go vet ./... && go build ./... && staticcheck ./... && go test ./...`.
+  optional capabilities: `EpisodeSource`/`MangaSource`/`AudioLanguagesSource`/
+  `MovieEpisodeFlow`/`FeatureSource`/`StreamingProvider`/`Presenter`, with
+  compile-time guards), one `Descriptor` in `internal/provider/defaults/defaults.go`,
+  plus fixtures + `providertest.Run`. Registry/TUI pick it up; verify with
+  `go vet ./... && go build ./... && staticcheck ./... && golangci-lint run --allow-parallel-runners ./... && go test ./...`.

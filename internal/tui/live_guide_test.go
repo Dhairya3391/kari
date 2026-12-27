@@ -61,6 +61,27 @@ func TestLiveGuideLayoutKeepsArtworkInInspector(t *testing.T) {
 	}
 }
 
+func TestLiveInspectorHeadingMatchesSelection(t *testing.T) {
+	data := liveGuideFixture()
+	tests := []struct {
+		name     string
+		selected int
+		want     string
+	}{
+		{name: "airing event", selected: 0, want: "LIVE NOW"},
+		{name: "upcoming event", selected: 2, want: "UPCOMING EVENT"},
+		{name: "always-on channel", selected: 3, want: "24/7 CHANNEL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data.SelectedIndex = tt.selected
+			if got := liveInspectorHeading(data, time.Now()); got != tt.want {
+				t.Fatalf("heading = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLiveGuideNarrowDropsInspector(t *testing.T) {
 	data := liveGuideFixture()
 	data.Width = 60

@@ -226,6 +226,7 @@ func TestSubtitleServiceFallsBackToWorkingProviderTrack(t *testing.T) {
 }
 
 func TestSubtitleServiceRejectsUnrequestedForeignLanguageWhenEnglishRequested(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/en.vtt" {
 			http.NotFound(w, r)

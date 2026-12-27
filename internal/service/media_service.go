@@ -83,8 +83,9 @@ type MediaService struct {
 	disabledProviders  map[string]bool
 	providerGeneration uint64
 
-	searchCache    *util.BoundedCache[searchCacheEntry]
-	searchBackfill *util.BoundedCache[searchBackfillEntry]
+	searchCache      *util.BoundedCache[searchCacheEntry]
+	searchBackfill   *util.BoundedCache[searchBackfillEntry]
+	liveAvailability *util.BoundedCache[liveAvailabilityEntry]
 	// searchBackfillMu makes each collector's read-union-write of a cache key
 	// atomic, so overlapping collectors cannot overwrite one another's rows.
 	searchBackfillMu sync.Mutex
@@ -99,13 +100,14 @@ type MediaService struct {
 // NewMediaService constructs a MediaService.
 func NewMediaService(registry *provider.Registry) *MediaService {
 	return &MediaService{
-		registry:       registry,
-		health:         &provider.Health{},
-		searchCache:    util.NewBoundedCache[searchCacheEntry](searchCacheMax),
-		searchBackfill: util.NewBoundedCache[searchBackfillEntry](searchCacheMax),
-		episodesCache:  util.NewBoundedCache[episodesCacheEntry](episodesCacheMax),
-		episodeTitles:  util.NewBoundedCache[map[int]string](200),
-		manifestHTTP:   httpclient.NewWithTimeout(manifestClientTimeout),
+		registry:         registry,
+		health:           &provider.Health{},
+		searchCache:      util.NewBoundedCache[searchCacheEntry](searchCacheMax),
+		searchBackfill:   util.NewBoundedCache[searchBackfillEntry](searchCacheMax),
+		liveAvailability: util.NewBoundedCache[liveAvailabilityEntry](liveAvailabilityCacheMax),
+		episodesCache:    util.NewBoundedCache[episodesCacheEntry](episodesCacheMax),
+		episodeTitles:    util.NewBoundedCache[map[int]string](200),
+		manifestHTTP:     httpclient.NewWithTimeout(manifestClientTimeout),
 	}
 }
 

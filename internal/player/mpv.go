@@ -27,6 +27,9 @@ const (
 	// HLS needs a manifest plus its first segment before IPC sees media.
 	// --network-timeout bounds a single request, so allow one more cycle.
 	mpvReadinessTimeout = 20 * time.Second
+	// Live sources get a shorter budget: a dead live mirror should fail fast
+	// instead of leaving the UI on "now playing" with no player window.
+	mpvLiveReadinessTimeout = 10 * time.Second
 
 	// mpvPollInterval drives the status ticker while playback is active.
 	mpvPollInterval = 1 * time.Second
@@ -707,7 +710,11 @@ func waitForPlaybackReadiness(
 		_ = os.Remove(check.socketPath)
 	}()
 
-	readinessTimer := time.NewTimer(mpvReadinessTimeout)
+	readinessBudget := mpvReadinessTimeout
+	if check.isLive {
+		readinessBudget = mpvLiveReadinessTimeout
+	}
+	readinessTimer := time.NewTimer(readinessBudget)
 	defer readinessTimer.Stop()
 	ticker := time.NewTicker(mpvReadinessPollInterval)
 	defer ticker.Stop()

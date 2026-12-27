@@ -480,6 +480,9 @@ func (m *modelImpl) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case searchDoneMsg:
 		mdl, cmd := m.onSearchDone(msg)
 		return mdl, tea.Batch(spinnerCmd, cmd)
+	case liveAvailabilityMsg:
+		mdl, cmd := m.onLiveAvailabilityDone(msg)
+		return mdl, tea.Batch(spinnerCmd, cmd)
 	case episodesDoneMsg:
 		mdl, cmd := m.onEpisodesDone(msg)
 		return mdl, tea.Batch(spinnerCmd, cmd)

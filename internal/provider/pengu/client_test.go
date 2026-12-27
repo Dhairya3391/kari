@@ -83,9 +83,17 @@ func TestAPIConfigEnablesLiveAndFilters(t *testing.T) {
 	if cfg["auth_token"] != "test-token" || cfg["source_live-sports"] != "checked" {
 		t.Errorf("config token/live = %q/%q", cfg["auth_token"], cfg["source_live-sports"])
 	}
-	for _, key := range []string{"source_2peckle", "res_1080", "audio_english", "subtitles_disabled"} {
+	for _, key := range []string{
+		"source_2peckle", "source_penguvod", "source_vidrock", "source_flystream", "source_vidcore",
+		"res_1080", "audio_english", "subtitles_disabled",
+	} {
 		if _, ok := cfg[key]; !ok {
 			t.Errorf("config missing %q", key)
+		}
+	}
+	for _, stale := range []string{"source_vidfast", "source_vidy", "source_vidly", "source_nexa", "source_vidrift"} {
+		if _, ok := cfg[stale]; ok {
+			t.Errorf("config still has stale key %q", stale)
 		}
 	}
 }

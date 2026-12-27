@@ -33,10 +33,10 @@ func buildAPIConfig(token string) map[string]string {
 	// edit here rather than an inherited upstream default.
 	for _, source := range []string{
 		"4khdhub", "moviebox", "vegamovies", "moviesdrives", "vaplayer",
-		"miruro", "vidlink", "vidfast", "2peckle", "cinejoy", "kisskh",
-		"hdhub4u", "anikoto", "vidy", "obejrzyj", "arctic", "toonworld4all",
-		"anipm", "reanime", "lamovie", "sololatino", "moflix", "vidly", "nexa",
-		"vidrift",
+		"miruro", "vidlink", "2peckle", "cinejoy", "kisskh", "hdhub4u",
+		"anikoto", "obejrzyj", "penguvod", "arctic", "toonworld4all",
+		"anipm", "reanime", "lamovie", "sololatino", "moflix", "vidrock",
+		"flystream", "vidcore",
 	} {
 		cfg["source_"+source] = optionChecked
 	}

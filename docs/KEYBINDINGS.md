@@ -23,9 +23,9 @@ All keybindings are active inside the Kari TUI. Context-sensitive keys are avail
 | `Space` | Focus search input (or execute search query) |
 | `Enter` | Select title / open series / play stream |
 | `Esc` | Blur search box (switches to control mode) / go back |
-| `Tab` | Switch active content category forward (`Anime` → `Cartoon` → `Live` → `Manga` → `Movies` → `TV` → `Jellyfin`) |
+| `Tab` | Switch active content category forward through enabled modes |
 | `Shift+Tab` | Switch active content category backward |
-| `1` – `7` | Jump directly to category (in control mode, when search input is blurred) |
+| `1` – `9` | Jump directly to an enabled mode (in control mode, when search input is blurred) |
 | `j` / `k` or `↓` / `↑` | Move cursor down / up |
 | `g` / `G` | Jump to top / bottom of list |
 | `/` | Enter list filter mode to narrow results |
@@ -102,7 +102,7 @@ All keybindings are active inside the Kari TUI. Context-sensitive keys are avail
 | --- | --- |
 | `Tab` | Cycle through Settings category tabs |
 | `Shift+Tab` | Cycle Settings category tabs backward |
-| `1` – `7` | Jump directly to category tab (1: Playback, 2: Languages, 3: Anime, 4: Modes, 5: Providers, 6: Accounts, 7: Interface) |
+| `1` – `9` | Jump directly to a Settings category tab |
 | `j` / `k` or `↓` / `↑` | Move cursor between settings |
 | `h` / `l` or `←` / `→` | Change selected value / toggle provider |
 | `Enter`, `Space` | Select / edit / activate toggle |

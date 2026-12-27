@@ -43,7 +43,8 @@ func liveResultGroup(result provider.SearchResult, now time.Time) int {
 	}
 	if !result.StartsAt.IsZero() {
 		if !result.StartsAt.After(now) {
-			if now.Sub(result.StartsAt) <= provider.LiveEventMaxDuration {
+			if now.Sub(result.StartsAt) <= provider.LiveEventMaxDuration ||
+				(!result.EndsAt.IsZero() && now.Before(result.EndsAt)) {
 				return 0
 			}
 			return 3

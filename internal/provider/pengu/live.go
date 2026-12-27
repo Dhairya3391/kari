@@ -162,11 +162,14 @@ func (c *Client) liveEntries(ctx context.Context) ([]liveEntry, error) {
 		return entries, nil
 	}
 
-	// These stable IDs cover live events, upcoming events and 24/7 channels.
-	// The slow manifest is skipped so the first search stays in the grace
-	// window; the detached refresh fetches the full catalog set.
+	// These stable IDs cover the core live feeds. The slow manifest is
+	// skipped so the first search stays in the grace window; the detached
+	// refresh fetches the full catalog set.
 	entries, err := c.collectLiveCatalogs(ctx, []liveCatalog{
 		{ID: "pp-live-now", Type: "tv", Name: "Live Now - TV"},
+		{ID: "pp-live-football", Type: "tv", Name: "Soccer - TV"},
+		{ID: "pp-live-basketball", Type: "tv", Name: "Basketball - TV"},
+		{ID: "pp-live-american_football", Type: "tv", Name: "American Football - TV"},
 		{ID: "pp-live-upcoming", Type: "tv", Name: "Upcoming - TV"},
 		{ID: "pp-live-channels", Type: "tv", Name: "Channels - TV"},
 	})

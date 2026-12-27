@@ -218,21 +218,40 @@ func NormalizeAudioMode(raw string) string {
 
 // DedupeSources drops blank sources and exact transport duplicates while
 // preserving variants that require different headers or player options.
+// When a duplicate carries metadata missing from the kept source, the kept
+// source inherits it so useful subtitle/skip info is not lost.
 func DedupeSources(sources []provider.MediaSource) []provider.MediaSource {
-	seen := make(map[string]struct{}, len(sources))
+	seen := make(map[string]int, len(sources))
 	out := make([]provider.MediaSource, 0, len(sources))
 	for _, source := range sources {
 		key := source.TransportIdentity()
 		if key == "" {
 			continue
 		}
-		if _, ok := seen[key]; ok {
+		if idx, ok := seen[key]; ok {
+			out[idx] = mergeSourceMeta(out[idx], source)
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[key] = len(out)
 		out = append(out, source)
 	}
 	return out
+}
+
+func mergeSourceMeta(dst, src provider.MediaSource) provider.MediaSource {
+	if len(dst.Subtitles) == 0 {
+		dst.Subtitles = src.Subtitles
+	}
+	if dst.SkipTimes == nil {
+		dst.SkipTimes = src.SkipTimes
+	}
+	if dst.SubType == "" {
+		dst.SubType = src.SubType
+	}
+	if dst.AudioLabel == "" {
+		dst.AudioLabel = src.AudioLabel
+	}
+	return dst
 }
 
 // SortByQuality orders sources highest canonical height first, stable

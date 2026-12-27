@@ -14,6 +14,7 @@ import (
 	"kari/internal/player"
 	"kari/internal/provider"
 	"kari/internal/service"
+	"kari/internal/timeouts"
 	"strings"
 	"time"
 
@@ -60,6 +61,23 @@ func (m *modelImpl) searchCmd(opID int, query string) tea.Cmd {
 		}
 
 		return searchDoneMsg{results: results, usedQuery: usedQuery, warnings: warnings, opID: opID, err: err}
+	}
+}
+
+// liveAvailabilityCmd probes the live results in the background and returns
+// the subset that still has a reachable source. It runs detached so a new
+// search cannot cancel a check and hide results with a false verdict; the
+// receiver discards stale answers by operation id.
+func (m *modelImpl) liveAvailabilityCmd(opID int, results []provider.SearchResult) tea.Cmd {
+	if m.mediaService == nil || len(results) == 0 {
+		return nil
+	}
+	svc := m.mediaService
+	probeResults := append([]provider.SearchResult(nil), results...)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeouts.LiveAvailability)
+		defer cancel()
+		return liveAvailabilityMsg{results: svc.FilterAvailableLive(ctx, probeResults), opID: opID}
 	}
 }
 

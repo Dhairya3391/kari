@@ -82,8 +82,7 @@ func RenderLiveResultsScreen(data ResultsData) string {
 	}
 
 	viewport := max(3, data.Height-len(strip)-1-liveHintRows)
-	guideRows, selectedRow := liveGuideRows(data, now, listW, showProvider, st)
-	visible, above, below := windowRows(guideRows, selectedRow, viewport)
+	visible, above, below := liveGuideWindowRows(data, now, listW, showProvider, viewport, st)
 
 	var list []string
 	if hint := windowHint(above, true, st); hint != "" {
@@ -173,41 +172,82 @@ func renderLiveStatusStrip(data ResultsData, st Styles, width int, showInspector
 // it can be passed directly to windowRows; LiveGuide.SelectedRow indexes the
 // unprepared guide.Rows and is not usable for scrolling.
 func liveGuideRows(data ResultsData, now time.Time, width int, showProvider bool, st Styles) ([]string, int) {
+	display, selected := liveGuideDisplay(data)
+	rows := make([]string, 0, len(display))
+	for _, item := range display {
+		rows = append(rows, renderLiveDisplayRow(item, data, now, width, showProvider, st))
+	}
+	return rows, selected
+}
+
+// liveGuideWindowRows prepares only the lines visible in the guide viewport.
+// Styling thousands of off-screen titles on every Bubble Tea frame made
+// navigation cost scale with the full catalog instead of the terminal height.
+func liveGuideWindowRows(data ResultsData, now time.Time, width int, showProvider bool, viewport int, st Styles) ([]string, int, int) {
+	display, selected := liveGuideDisplay(data)
+	if len(display) == 0 {
+		return nil, 0, 0
+	}
+	start := windowStart(len(display), selected, viewport)
+	end := min(len(display), start+max(1, viewport))
+	visible := make([]string, 0, end-start)
+	for _, item := range display[start:end] {
+		visible = append(visible, renderLiveDisplayRow(item, data, now, width, showProvider, st))
+	}
+	return visible, start, len(display) - end
+}
+
+type liveDisplayRow struct {
+	section *service.LiveSection
+	row     *service.LiveRow
+	gap     bool
+}
+
+// liveGuideDisplay builds the full live-guide display list and the selected
+// row index within it.
+func liveGuideDisplay(data ResultsData) ([]liveDisplayRow, int) {
 	if data.LiveGuide == nil {
 		return nil, -1
 	}
-	var rows []string
-	selectedRow := -1
-	for _, section := range data.LiveGuide.Sections {
-		rows = append(rows, st.Bold.Render(fmt.Sprintf("%s · %d", strings.ToUpper(section.Title), section.Count)))
-		for _, row := range data.LiveGuide.Rows {
-			if row.Section != section.Kind {
-				continue
+	display := make([]liveDisplayRow, 0, len(data.LiveGuide.Rows)+len(data.LiveGuide.Sections))
+	selected := -1
+	sectionIndex := 0
+	for rowIndex := range data.LiveGuide.Rows {
+		row := &data.LiveGuide.Rows[rowIndex]
+		for sectionIndex < len(data.LiveGuide.Sections) && data.LiveGuide.Sections[sectionIndex].Kind == row.Section {
+			section := &data.LiveGuide.Sections[sectionIndex]
+			if sectionIndex > 0 {
+				display = append(display, liveDisplayRow{gap: true})
 			}
-			if row.Kind == service.LiveRowCategory {
-				rows = append(rows, st.Dim.Render(fmt.Sprintf("  %s · %d", row.Label, row.Count)))
-				continue
-			}
-			if row.Index < 0 || row.Index >= len(data.Results) {
-				continue
-			}
-			name := liveProviderName(data, data.Results[row.Index])
-			if row.Index == data.SelectedIndex {
-				selectedRow = len(rows)
-			}
-			rows = append(rows, renderLiveRow(
-				data.Results[row.Index],
-				row.Index == data.SelectedIndex,
-				name,
-				showProvider,
-				now,
-				width,
-				st,
-			))
+			display = append(display, liveDisplayRow{section: section})
+			sectionIndex++
 		}
-		rows = append(rows, "")
+		if row.Kind == service.LiveRowResult && row.Index == data.SelectedIndex {
+			selected = len(display)
+		}
+		display = append(display, liveDisplayRow{row: row})
 	}
-	return rows, selectedRow
+	if len(data.LiveGuide.Sections) > 0 {
+		display = append(display, liveDisplayRow{gap: true})
+	}
+	return display, selected
+}
+
+func renderLiveDisplayRow(item liveDisplayRow, data ResultsData, now time.Time, width int, showProvider bool, st Styles) string {
+	if item.gap {
+		return ""
+	}
+	if item.section != nil {
+		return st.Bold.Render(fmt.Sprintf("%s · %d", strings.ToUpper(item.section.Title), item.section.Count))
+	}
+	row := item.row
+	if row.Kind == service.LiveRowCategory {
+		return st.Dim.Render(fmt.Sprintf("  %s · %d", row.Label, row.Count))
+	}
+	if row.Index < 0 || row.Index >= len(data.Results) {
+		return ""
+	}
+	return renderLiveRow(data.Results[row.Index], row.Index == data.SelectedIndex, liveProviderName(data, data.Results[row.Index]), showProvider, now, width, st)
 }
 
 // renderLiveRow renders one selectable stream: cursor, status, title, and the
@@ -254,9 +294,9 @@ func renderLiveRow(result provider.SearchResult, focused bool, providerName stri
 	return row
 }
 
-// renderLiveInspector builds the fixed-height "On now" pane beside the list.
+// renderLiveInspector builds the fixed-height detail pane beside the list.
 func renderLiveInspector(data ResultsData, now time.Time, width, height int, st Styles) []string {
-	lines := []string{st.Dim.Render("ON NOW"), ""}
+	lines := []string{st.Dim.Render(liveInspectorHeading(data, now)), ""}
 	poster := strings.Split(fixedBlock(data.PosterBlock, livePosterMaxCols, livePosterRows), "\n")
 	for _, line := range poster {
 		lines = append(lines, strings.Repeat(" ", livePosterInset)+line)
@@ -302,6 +342,25 @@ func renderLiveInspector(data ResultsData, now time.Time, width, height int, st 
 	}
 	lines = append(lines, "", st.Dim.Render("Enter to watch"))
 	return padLines(lines, height)
+}
+
+// liveInspectorHeading names the selected item's state so upcoming events are
+// not presented as though they are already airing.
+func liveInspectorHeading(data ResultsData, now time.Time) string {
+	if data.SelectedIndex < 0 || data.SelectedIndex >= len(data.Results) {
+		return "LIVE GUIDE"
+	}
+	selected := data.Results[data.SelectedIndex]
+	if selected.Group == "Channel" {
+		return "24/7 CHANNEL"
+	}
+	if service.LiveTimeLabel(selected, now) == "LIVE" {
+		return "LIVE NOW"
+	}
+	if !selected.StartsAt.IsZero() && selected.StartsAt.After(now) {
+		return "UPCOMING EVENT"
+	}
+	return "STREAM DETAILS"
 }
 
 // liveSelectedSummary provides the compact on-now line used when the inspector

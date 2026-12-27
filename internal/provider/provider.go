@@ -152,7 +152,11 @@ type SearchResult struct {
 	// zero for all other modes so callers can check `Live || !StartsAt.IsZero()`.
 	Live     bool      // true: stream is airing right now
 	StartsAt time.Time // zero: no schedule known; non-zero: local start time
-	Group    string    // live league / category / channel type
+	// EndsAt is the scheduled local end time when the upstream declares one.
+	// It lets the live guide keep long events (for example cricket) in the
+	// airing section past the default LiveEventMaxDuration window.
+	EndsAt time.Time
+	Group  string // live league / category / channel type
 }
 
 // ResolutionID returns the identifier a provider should receive for this
