@@ -28,6 +28,9 @@ func cleanErrorForUI(err error) string {
 	if strings.Contains(lower, "no sources found") {
 		return "No sources found"
 	}
+	if strings.Contains(lower, "readiness timeout") {
+		return "Player timed out while loading — try another source"
+	}
 	if strings.Contains(lower, "deadline") || strings.Contains(lower, "timeout") {
 		return "Request timed out — please try again"
 	}
@@ -46,8 +49,12 @@ func cleanErrorForUI(err error) string {
 	}
 
 	short := strings.TrimSpace(msg)
-	if len(short) > 60 {
-		short = short[:60] + "..."
+	short = strings.TrimPrefix(short, "mpv playback failed: ")
+	short = strings.TrimPrefix(short, "iina playback failed: ")
+	short = strings.TrimPrefix(short, "vlc playback failed: ")
+	short = strings.TrimPrefix(short, "mxplayer playback failed: ")
+	if len(short) > 80 {
+		short = short[:80] + "..."
 	}
 	return title(short)
 }

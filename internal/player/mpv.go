@@ -179,6 +179,7 @@ type launchResult struct {
 	launched     bool
 	observed     bool
 	trusted      bool
+	timedOut     bool
 	playback     PlaybackResult
 	shortWarning bool
 	shortDur     float64
@@ -366,10 +367,16 @@ func playSingleSource(source provider.MediaSource, media model.ResolvedMedia, an
 		"stderr", summarizeErr("", result.mpvStderr),
 		"stdout", stdout)
 	details := joinNonEmpty(summarizeErr("stderr", result.mpvStderr), stdout)
-	if details == "" {
-		return PlaybackResult{}, fmt.Errorf("mpv playback failed (exit code %d)", result.exitCode)
+	if result.timedOut {
+		if details == "" {
+			return PlaybackResult{}, fmt.Errorf("readiness timeout after %s", mpvReadinessTimeout)
+		}
+		return PlaybackResult{}, fmt.Errorf("readiness timeout after %s: %s", mpvReadinessTimeout, details)
 	}
-	return PlaybackResult{}, fmt.Errorf("mpv playback failed (exit code %d): %s", result.exitCode, details)
+	if details == "" {
+		return PlaybackResult{}, fmt.Errorf("exit code %d", result.exitCode)
+	}
+	return PlaybackResult{}, fmt.Errorf("exit code %d: %s", result.exitCode, details)
 }
 
 // buildMPVArgs assembles the full mpv command line for one source:
@@ -757,7 +764,7 @@ func waitForPlaybackReadiness(
 			_ = drainErr
 			mpvLog.Warn("readiness timeout; killed process",
 				"stderr", summarizeErr("", stderr.String()), "stdout", summarizeTail(tail.String()))
-			return launchResult{mpvStderr: stderr.String(), exitCode: 1, launched: true}
+			return launchResult{mpvStderr: stderr.String(), stdoutTail: tail.String(), exitCode: 1, launched: true, timedOut: true}
 		case <-ticker.C:
 			if isShort, dur := stats.isShortWarning(); isShort {
 				_ = cmd.Process.Kill()
