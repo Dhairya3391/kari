@@ -76,6 +76,169 @@ func TestSourceHeadersExtraHeaders(t *testing.T) {
 	}
 }
 
+func TestDownloadUsesManifestURLForVariantSources(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake downloader shell scripts are POSIX-only")
+	}
+	dir := t.TempDir()
+	bin := t.TempDir()
+	urlPath := filepath.Join(dir, "url.txt")
+	ytdlp := "#!/bin/sh\nlast=\"\"\nfor arg in \"$@\"; do last=\"$arg\"; done\nprintf '%s' \"$last\" > \"$KARI_TEST_URL\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(ytdlp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("KARI_TEST_URL", urlPath)
+
+	req := DownloadRequest{
+		Sources: []provider.MediaSource{{
+			URL:         "https://cdn.example/range/variant.js",
+			ManifestURL: "https://cdn.example/range/master.png",
+			Type:        provider.SourceTypeHLS,
+		}},
+		Title:     "video",
+		OutputDir: dir,
+	}
+	if err := NewYTDLPDownloader().Download(context.Background(), req); err != nil {
+		t.Fatalf("Download returned error: %v", err)
+	}
+	got, err := os.ReadFile(urlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != req.Sources[0].ManifestURL {
+		t.Fatalf("yt-dlp URL = %q, want manifest %q", got, req.Sources[0].ManifestURL)
+	}
+}
+
+func TestFormatSelector(t *testing.T) {
+	cases := []struct {
+		name   string
+		source provider.MediaSource
+		want   string
+	}{
+		{
+			name:   "non-manifest keeps default selection",
+			source: provider.MediaSource{URL: "https://cdn.example/variant.m3u8", Height: 720, PreferredAudio: "hi"},
+			want:   "",
+		},
+		{
+			name:   "blank manifest keeps default selection",
+			source: provider.MediaSource{URL: "https://cdn.example/variant.m3u8", ManifestURL: "  ", Height: 720},
+			want:   "",
+		},
+		{
+			name:   "manifest without hints",
+			source: provider.MediaSource{ManifestURL: "https://cdn.example/master.m3u8"},
+			want:   "bestvideo+bestaudio/best",
+		},
+		{
+			name:   "manifest with height",
+			source: provider.MediaSource{ManifestURL: "https://cdn.example/master.m3u8", Height: 720},
+			want:   "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+		},
+		{
+			name:   "manifest with normalized language",
+			source: provider.MediaSource{ManifestURL: "https://cdn.example/master.m3u8", PreferredAudio: " Hindi "},
+			want:   "bestvideo+bestaudio[language=hi]/bestvideo+bestaudio/best",
+		},
+		{
+			name:   "manifest with height and language",
+			source: provider.MediaSource{ManifestURL: "https://cdn.example/master.m3u8", Height: 720, PreferredAudio: "EN"},
+			want:   "bestvideo[height<=720]+bestaudio[language=en]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatSelector(tc.source); got != tc.want {
+				t.Fatalf("formatSelector() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDownloadPassesFormatSelectorOnlyForManifestSources(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake downloader shell scripts are POSIX-only")
+	}
+	cases := []struct {
+		name         string
+		source       provider.MediaSource
+		wantSelector string
+		wantURL      string
+	}{
+		{
+			name: "manifest-backed source",
+			source: provider.MediaSource{
+				URL:            "https://cdn.example/range/variant.m3u8",
+				ManifestURL:    "https://cdn.example/range/master.m3u8",
+				Type:           provider.SourceTypeHLS,
+				Height:         720,
+				PreferredAudio: "hi",
+			},
+			wantSelector: "bestvideo[height<=720]+bestaudio[language=hi]/bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+			wantURL:      "https://cdn.example/range/master.m3u8",
+		},
+		{
+			name: "non-manifest source",
+			source: provider.MediaSource{
+				URL:            "https://cdn.example/range/variant.m3u8",
+				Type:           provider.SourceTypeHLS,
+				Height:         720,
+				PreferredAudio: "hi",
+			},
+			wantSelector: "",
+			wantURL:      "https://cdn.example/range/variant.m3u8",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := t.TempDir()
+			argsPath := filepath.Join(dir, "args.txt")
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KARI_TEST_ARGS\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			t.Setenv("KARI_TEST_ARGS", argsPath)
+
+			req := DownloadRequest{
+				Sources:   []provider.MediaSource{tc.source},
+				Title:     "video",
+				OutputDir: dir,
+			}
+			if err := NewYTDLPDownloader().Download(context.Background(), req); err != nil {
+				t.Fatalf("Download returned error: %v", err)
+			}
+			data, err := os.ReadFile(argsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			gotSelector := ""
+			fSelectorCount := 0
+			for i, arg := range lines {
+				if arg == "-f" {
+					fSelectorCount++
+					if i+1 < len(lines) {
+						gotSelector = lines[i+1]
+					}
+				}
+			}
+			if gotSelector != tc.wantSelector {
+				t.Fatalf("yt-dlp -f selector = %q, want %q (args: %v)", gotSelector, tc.wantSelector, lines)
+			}
+			if wantCount := map[bool]int{true: 1, false: 0}[tc.wantSelector != ""]; fSelectorCount != wantCount {
+				t.Fatalf("yt-dlp -f count = %d, want %d (args: %v)", fSelectorCount, wantCount, lines)
+			}
+			if len(lines) == 0 || lines[len(lines)-1] != tc.wantURL {
+				t.Fatalf("yt-dlp URL = %q, want %q (args: %v)", lines[len(lines)-1], tc.wantURL, lines)
+			}
+		})
+	}
+}
+
 func TestFindOutputPathAndSize(t *testing.T) {
 	dir := t.TempDir()
 	dl := NewYTDLPDownloader()

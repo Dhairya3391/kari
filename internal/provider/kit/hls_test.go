@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -304,5 +306,103 @@ func TestParseHLSVariantsAudioGroup(t *testing.T) {
 	}
 	if variants[1].AudioGroup != "" {
 		t.Errorf("variants[1].AudioGroup = %q, want empty (muxed variant)", variants[1].AudioGroup)
+	}
+}
+
+func TestParseHLSAudioRenditions(t *testing.T) {
+	const masterURL = "https://cdn.example/lane/master.m3u8?token=x"
+	cases := []struct {
+		name string
+		body string
+		want []HLSAudioRendition
+	}{
+		{
+			name: "empty or non-master manifest",
+			body: "#EXTM3U\n#EXTINF:4.0,\nsegment.ts\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"English\",LANGUAGE=\"en\",URI=\"en.vtt\"\n",
+		},
+		{
+			name: "prefers language over generic name",
+			body: "#EXTM3U\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Audio\",LANGUAGE=\"hi\",URI=\"hi.m3u8\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Unknown\",LANGUAGE=\"und\",URI=\"und.m3u8\"\n",
+			want: []HLSAudioRendition{{URL: "https://cdn.example/lane/hi.m3u8", Code: "hi"}},
+		},
+		{
+			name: "trusts language over misleading name",
+			body: "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"English\",LANGUAGE=\"hi\",URI=\"hi.m3u8\"\n",
+			want: []HLSAudioRendition{{URL: "https://cdn.example/lane/hi.m3u8", Code: "hi"}},
+		},
+		{
+			name: "normalizes regional codes",
+			body: "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"English\",LANGUAGE=\"en-US\",URI=\"en.m3u8\"\n",
+			want: []HLSAudioRendition{{URL: "https://cdn.example/lane/en.m3u8", Code: "en"}},
+		},
+		{
+			name: "default rendition first with separate group attributes",
+			body: "#EXTM3U\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Hindi\",LANGUAGE=\"hi\",URI=\"hi.m3u8\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES,URI=\"en.m3u8\"\n",
+			want: []HLSAudioRendition{
+				{URL: "https://cdn.example/lane/en.m3u8", Code: "en", Default: true},
+				{URL: "https://cdn.example/lane/hi.m3u8", Code: "hi"},
+			},
+		},
+		{
+			name: "keeps every rendition and language metadata",
+			body: "#EXTM3U\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English\",URI=\"en.m3u8\",DEFAULT=YES\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English AD\",URI=\"en-ad.m3u8\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"ja\",NAME=\"Japanese\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"es\",NAME=\"Spanish\",URI=\"https://other.example/es.m3u8\"\n",
+			want: []HLSAudioRendition{
+				{URL: "https://cdn.example/lane/en.m3u8", Code: "en", Default: true},
+				{Code: "en"},
+				{URL: "https://cdn.example/lane/en-ad.m3u8", Code: "en"},
+				{Code: "ja"},
+				{URL: "https://other.example/es.m3u8", Code: "es"},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseHLSAudioRenditions(masterURL, tc.body)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("ParseHLSAudioRenditions() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseHLSMasterFetchesVariantsAndAudioOnce(t *testing.T) {
+	const master = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Hindi",LANGUAGE="hi",URI="audio/hi.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,AUDIO="audio",CODECS="avc1.640028,mp4a.40.2"
+1080p/playlist.m3u8
+`
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(master))
+	}))
+	t.Cleanup(srv.Close)
+
+	variants, audio, err := ParseHLSMaster(context.Background(), srv.Client(), srv.URL+"/master.m3u8", map[string]string{"Referer": "https://site.example/"})
+	if err != nil {
+		t.Fatalf("ParseHLSMaster: %v", err)
+	}
+	if requests.Load() != 1 {
+		t.Errorf("requests = %d, want 1 fetch for variants and audio", requests.Load())
+	}
+	if len(variants) != 1 || variants[0].URL != srv.URL+"/1080p/playlist.m3u8" || variants[0].AudioGroup != "audio" || variants[0].Codecs != "avc1.640028,mp4a.40.2" {
+		t.Errorf("variants = %+v", variants)
+	}
+	wantAudio := []HLSAudioRendition{
+		{URL: srv.URL + "/audio/en.m3u8", Code: "en", Default: true},
+		{URL: srv.URL + "/audio/hi.m3u8", Code: "hi"},
+	}
+	if !slices.Equal(audio, wantAudio) {
+		t.Errorf("audio = %+v, want %+v", audio, wantAudio)
 	}
 }

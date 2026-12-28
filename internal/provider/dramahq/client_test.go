@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"kari/internal/config"
 	"kari/internal/provider"
 )
 
@@ -138,8 +139,12 @@ func TestResolveWatchPageWarmPayload(t *testing.T) {
 					},
 					{
 						"providerId": "play4u", "server": "Vega", "format": "hls",
-						"streamUrl": "https://vega.example/blocked.m3u8",
-						"qualities": []map[string]any{{"quality": "Auto", "url": "https://vega.example/blocked.m3u8"}},
+						"streamUrl": "/api/v1/vega/master.png",
+						"qualities": []map[string]any{
+							{"quality": "1080p HEVC", "url": "/api/v1/vega/master.png", "height": 1080, "bandwidth": 2477586},
+							{"quality": "720p", "url": "/api/v1/vega/master.png", "height": 720, "bandwidth": 1265164},
+							{"quality": "Auto", "url": "/api/v1/vega/master.png"},
+						},
 					},
 					{
 						"providerId": "onetouchtv", "server": "Orbit", "format": "hls",
@@ -148,11 +153,22 @@ func TestResolveWatchPageWarmPayload(t *testing.T) {
 					},
 				},
 			},
+			{
+				"label": "English", "language": "English", "languageCode": "en",
+				"servers": []map[string]any{
+					{
+						"providerId": "play4u", "server": "Vega", "format": "hls",
+						"streamUrl": "/api/v1/vega/master.png",
+						"qualities": []map[string]any{{"quality": "Auto", "url": "/api/v1/vega/master.png"}},
+					},
+				},
+			},
 		},
 		"subtitleTracks": []map[string]any{
 			{"id": "en", "src": "/api/v1/subtitles/moviebox?url=https%3A%2F%2Fsub.example%2Fen.vtt", "language": "en", "label": "English", "default": true, "source": "MovieBox"},
 			{"id": "ko", "src": "https://bhcxy.com/sub/ko.vtt", "language": "ko", "label": "Korean", "default": false, "source": "X"},
 			{"id": "dup", "src": "https://bhcxy.com/sub/ko.vtt", "language": "ko", "label": "Korean", "default": false, "source": "X"},
+			{"id": "vega-en", "src": "https://caspianor.example/sub.png", "language": "en", "label": "English", "default": false, "source": "Vega"},
 		},
 		"skipSegments": []map[string]any{{"type": "credits", "start_ms": 1000, "end_ms": 2000}},
 		"providers":    []map[string]any{{"id": "moviebox", "label": "Alpha"}},
@@ -169,6 +185,18 @@ func TestResolveWatchPageWarmPayload(t *testing.T) {
 		case "/watch/movie/hostage":
 			b, _ := json.Marshal(page)
 			_, _ = w.Write([]byte(`<html><script id="dhq-initial-data" type="application/json">` + string(b) + `</script></html>`))
+		case "/api/v1/vega/master.png":
+			if !strings.HasSuffix(r.Header.Get("Referer"), "/_v/r?c=play4u.org") {
+				http.Error(w, "bad referer", http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte("#EXTM3U\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Hindi\",LANGUAGE=\"hi\",DEFAULT=YES,URI=\"audio-hi.js\"\n" +
+				"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Korean\",LANGUAGE=\"ko\",URI=\"audio-ko.css\"\n" +
+				"#EXT-X-STREAM-INF:BANDWIDTH=2477586,RESOLUTION=1920x1080,CODECS=\"hvc1.2.4.L120.B0\",AUDIO=\"audio\"\n" +
+				"variant-1080.js\n" +
+				"#EXT-X-STREAM-INF:BANDWIDTH=1265164,RESOLUTION=1280x720,CODECS=\"avc1.64001f\",AUDIO=\"audio\"\n" +
+				"variant-720.html\n"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -180,8 +208,8 @@ func TestResolveWatchPageWarmPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if len(srcs) != 2 {
-		t.Fatalf("expected 2 sources (vega skipped), got %d: %+v", len(srcs), srcs)
+	if len(srcs) != 4 {
+		t.Fatalf("expected 4 sources (moviebox, orbit, 2 vega variants), got %d: %+v", len(srcs), srcs)
 	}
 	// moviebox dash
 	if srcs[0].Type != "dash" || !strings.Contains(srcs[0].URL, "/api/v1/moviebox/dash/movie%3A2026/en/1080.mpd") {
@@ -196,15 +224,52 @@ func TestResolveWatchPageWarmPayload(t *testing.T) {
 	if srcs[0].SkipTimes == nil || srcs[0].SkipTimes.EdStart != 1 || srcs[0].SkipTimes.EdEnd != 2 {
 		t.Fatalf("skip times: %+v", srcs[0].SkipTimes)
 	}
-	if len(srcs[0].Subtitles) != 2 {
+	if len(srcs[0].Subtitles) != 3 {
 		t.Fatalf("subs dedup/wrap: %+v", srcs[0].Subtitles)
 	}
 	if !strings.Contains(srcs[0].Subtitles[1].URL, "/api/v1/subtitles/castle?url=") {
 		t.Fatalf("wrapped sub: %+v", srcs[0].Subtitles[1])
 	}
+	if srcs[0].Subtitles[2].Referer != srv.URL+"/_v/r?c=play4u.org" {
+		t.Fatalf("vega sub referer: %+v", srcs[0].Subtitles[2])
+	}
 	// onetouchtv hls relative
 	if srcs[1].Type != provider.SourceTypeHLS || !strings.HasPrefix(srcs[1].URL, srv.URL+"/api/v1/orbit/hls/") {
 		t.Fatalf("src1: %+v", srcs[1])
+	}
+	// vega variants share one master and expose every warm audio language.
+	vegaByHeight := map[int]provider.MediaSource{}
+	for _, src := range srcs[2:] {
+		vegaByHeight[src.Height] = src
+		if src.Backend != "Vega" || src.Type != provider.SourceTypeHLS {
+			t.Fatalf("vega source: %+v", src)
+		}
+		if src.ManifestURL != srv.URL+"/api/v1/vega/master.png" {
+			t.Fatalf("vega manifest: %q", src.ManifestURL)
+		}
+		if src.Referer != srv.URL+"/_v/r?c=play4u.org" || src.UserAgent != config.DesktopUserAgent || !src.SuppressOrigin {
+			t.Fatalf("vega transport: %+v", src)
+		}
+		if strings.Join(src.Audio.Languages, ",") != "hi,ko" || src.PreferredAudio != "hi" {
+			t.Fatalf("vega audio: %+v", src.Audio)
+		}
+		if src.AudioLabel != "Hindi · Korean" {
+			t.Fatalf("vega audio label = %q, want Hindi · Korean", src.AudioLabel)
+		}
+		if len(src.AudioTracks) != 2 ||
+			src.AudioTracks[0].URL != srv.URL+"/api/v1/vega/audio-hi.js" || src.AudioTracks[0].Code != "hi" ||
+			src.AudioTracks[1].URL != srv.URL+"/api/v1/vega/audio-ko.css" || src.AudioTracks[1].Code != "ko" {
+			t.Fatalf("vega audio tracks: %+v", src.AudioTracks)
+		}
+		if len(src.ExtraArgs) != 3 || src.ExtraArgs[2] != "--demuxer-lavf-o=extension_picky=0" {
+			t.Fatalf("vega extra args: %+v", src.ExtraArgs)
+		}
+	}
+	if src := vegaByHeight[1080]; src.URL != srv.URL+"/api/v1/vega/variant-1080.js" || src.Quality != "1080p" || src.Bitrate != 2477586 {
+		t.Fatalf("vega 1080: %+v", src)
+	}
+	if src := vegaByHeight[720]; src.URL != srv.URL+"/api/v1/vega/variant-720.html" || src.Quality != "720p" || src.Bitrate != 1265164 {
+		t.Fatalf("vega 720: %+v", src)
 	}
 }
 

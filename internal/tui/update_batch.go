@@ -161,6 +161,7 @@ func (m *modelImpl) batchDownloadCmd(
 	for lang, enabled := range m.languageFilter {
 		languageFilter[lang] = enabled
 	}
+	audioOrder := checkedAudioLanguages(m.availableLanguages(), m.modePreferences(mode).Audio)
 	return func() tea.Msg {
 		ctx, cancel := context.WithCancel(m.appCtx)
 
@@ -199,13 +200,14 @@ func (m *modelImpl) batchDownloadCmd(
 				}
 			}
 
-			results := m.downloadService.BatchDownloadWithActiveAndPreferred(
+			results := m.downloadService.BatchDownloadWithActiveAndAudioOrder(
 				ctx,
 				series,
 				episodes,
 				mode,
 				qualityMode,
 				languageFilter,
+				audioOrder,
 				preferredProvider,
 				onActive,
 				onProgress,

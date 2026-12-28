@@ -51,6 +51,39 @@ func (s *DownloadService) BatchDownloadWithActiveAndPreferred(
 	onActive func(outputDir, title string),
 	onProgress func(current, total int, epTitle string, dp downloader.DownloadProgress),
 ) []BatchDownloadResult {
+	return s.batchDownload(ctx, series, episodes, mode, qualityMode, languages, nil, preferredProvider, onActive, onProgress)
+}
+
+// BatchDownloadWithActiveAndAudioOrder is BatchDownloadWithActiveAndPreferred
+// plus enabledAudio, the user's enabled audio languages in picker priority
+// order, used to choose each source's PreferredAudio rendition.
+func (s *DownloadService) BatchDownloadWithActiveAndAudioOrder(
+	ctx context.Context,
+	series provider.SearchResult,
+	episodes []provider.Episode,
+	mode provider.ContentType,
+	qualityMode int,
+	languages map[string]bool,
+	enabledAudio []string,
+	preferredProvider string,
+	onActive func(outputDir, title string),
+	onProgress func(current, total int, epTitle string, dp downloader.DownloadProgress),
+) []BatchDownloadResult {
+	return s.batchDownload(ctx, series, episodes, mode, qualityMode, languages, enabledAudio, preferredProvider, onActive, onProgress)
+}
+
+func (s *DownloadService) batchDownload(
+	ctx context.Context,
+	series provider.SearchResult,
+	episodes []provider.Episode,
+	mode provider.ContentType,
+	qualityMode int,
+	languages map[string]bool,
+	enabledAudio []string,
+	preferredProvider string,
+	onActive func(outputDir, title string),
+	onProgress func(current, total int, epTitle string, dp downloader.DownloadProgress),
+) []BatchDownloadResult {
 	results := make([]BatchDownloadResult, len(episodes))
 	reportProgress := func(cur, tot int, title string, dp downloader.DownloadProgress) {
 		if onProgress != nil {
@@ -82,7 +115,8 @@ func (s *DownloadService) BatchDownloadWithActiveAndPreferred(
 			continue
 		}
 		prefs := filter.FromLegacy(qualityMode, qualityMode, languages, "", "", false, preferredProvider).For(mode)
-		if filter.UsesOriginalAudio(mode, ep.Audio) {
+		useOriginal := filter.UsesOriginalAudio(mode, ep.Audio)
+		if useOriginal {
 			// A sub download keeps its original audio even when that language
 			// is switched off in the picker; dub still obeys the filter.
 			prefs.Audio = filter.NewLanguagePreference(nil, nil)
@@ -102,6 +136,17 @@ func (s *DownloadService) BatchDownloadWithActiveAndPreferred(
 		resolved.Playback = make([]provider.MediaSource, 0, len(grouped))
 		for _, row := range grouped {
 			resolved.Playback = append(resolved.Playback, row.Source)
+		}
+		audioOrder := enabledAudio
+		if audioOrder == nil {
+			audioOrder = prefs.Audio.Enabled
+		}
+		for i := range resolved.Playback {
+			if useOriginal {
+				resolved.Playback[i].PreferredAudio = filter.OriginalAudioLanguage(resolved.Playback[i])
+			} else if code := filter.PreferredAudioFor(resolved.Playback[i], audioOrder); code != "" {
+				resolved.Playback[i].PreferredAudio = code
+			}
 		}
 
 		if onActive != nil {

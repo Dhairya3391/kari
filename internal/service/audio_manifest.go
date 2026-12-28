@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"net/http"
@@ -113,7 +112,7 @@ func discoverManifestAudio(ctx context.Context, client *http.Client, sources []p
 			if !ok {
 				return
 			}
-			tracks := hlsAudioTracks(text)
+			tracks := kit.ParseHLSAudioRenditions(manifestURL, text)
 			if len(tracks) == 0 {
 				return
 			}
@@ -133,7 +132,7 @@ func discoverManifestAudio(ctx context.Context, client *http.Client, sources []p
 			// A master URL already exposes every rendition to mpv. Only a
 			// variant pointed at a different master needs extra audio inputs.
 			if manifestURL != src.URL {
-				src.AudioTracks = audioTrackRefs(manifestURL, tracks)
+				src.AudioTracks = audioTrackRefs(tracks)
 			}
 		}(i)
 	}
@@ -211,7 +210,7 @@ func enrichAdaptiveSources(ctx context.Context, client *http.Client, sources []p
 				bitrate:     src.Bitrate,
 				quality:     src.Quality,
 				manifestURL: manifestURL,
-				audioTracks: audioTrackRefs(manifestURL, hlsAudioTracks(text)),
+				audioTracks: audioTrackRefs(kit.ParseHLSAudioRenditions(manifestURL, text)),
 			}
 		}(index, probeSrc)
 	}
@@ -378,129 +377,18 @@ func isHLSURL(raw string) bool {
 	return err == nil && strings.HasSuffix(strings.ToLower(u.Path), ".m3u8")
 }
 
-type hlsAudioTrack struct {
-	Code    string
-	URI     string
-	Default bool
-}
-
-// audioTrackRefs resolves each rendition URI against the master URL. HLS
-// masters commonly use relative paths; skipping an empty URI keeps muxed
-// renditions (which mpv already sees in the video) out of the extra inputs.
-func audioTrackRefs(manifestURL string, tracks []hlsAudioTrack) []provider.AudioTrackRef {
-	base, err := url.Parse(strings.TrimSpace(manifestURL))
-	if err != nil {
-		return nil
-	}
-	var refs []provider.AudioTrackRef
-	seen := make(map[string]struct{}, len(tracks))
+// audioTrackRefs adapts parsed master renditions to the provider-facing type.
+// Muxed renditions have already been dropped along with empty URIs.
+func audioTrackRefs(tracks []kit.HLSAudioRendition) []provider.AudioTrackRef {
+	refs := make([]provider.AudioTrackRef, 0, len(tracks))
 	for _, track := range tracks {
-		raw := strings.TrimSpace(track.URI)
-		if raw == "" {
+		if track.URL == "" {
 			continue
 		}
-		ref, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		resolved := base.ResolveReference(ref).String()
-		if _, ok := seen[resolved]; ok {
-			continue
-		}
-		seen[resolved] = struct{}{}
 		refs = append(refs, provider.AudioTrackRef{
-			URL:  resolved,
+			URL:  track.URL,
 			Code: track.Code,
 		})
 	}
 	return refs
-}
-
-func hlsAudioTracks(manifest string) []hlsAudioTrack {
-	var tracks []hlsAudioTrack
-	// Renditions can share a language (audio description, alternate dubs), so
-	// dedup the playable input rather than the language code.
-	seen := make(map[string]int)
-	scanner := bufio.NewScanner(strings.NewReader(manifest))
-	scanner.Buffer(make([]byte, 1024), 64<<10)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "#EXT-X-MEDIA:") || !strings.Contains(line, "TYPE=AUDIO") {
-			continue
-		}
-		attrs := parseHLSAttributes(strings.TrimPrefix(line, "#EXT-X-MEDIA:"))
-		code := canonicalAudioCode(attrs["LANGUAGE"], attrs["NAME"])
-		if code == "" {
-			continue
-		}
-		isDefault := strings.EqualFold(strings.TrimSpace(attrs["DEFAULT"]), "YES")
-		uri := attrs["URI"]
-		key := code + "\x00" + uri
-		if index, ok := seen[key]; ok {
-			if isDefault {
-				tracks[index].Default = true
-			}
-			continue
-		}
-		seen[key] = len(tracks)
-		tracks = append(tracks, hlsAudioTrack{Code: code, URI: uri, Default: isDefault})
-	}
-	ordered := make([]hlsAudioTrack, 0, len(tracks))
-	for _, track := range tracks {
-		if track.Default {
-			ordered = append(ordered, track)
-		}
-	}
-	for _, track := range tracks {
-		if !track.Default {
-			ordered = append(ordered, track)
-		}
-	}
-	return ordered
-}
-
-func canonicalAudioCode(language, name string) string {
-	if code := lang.Normalize(language); code != "" && !strings.EqualFold(code, "und") {
-		if base, _, regional := strings.Cut(code, "-"); regional && lang.Name(base) != strings.ToUpper(base) {
-			return base
-		}
-		return code
-	}
-	label := strings.TrimSpace(name)
-	if label == "" || strings.EqualFold(label, "audio") || strings.EqualFold(label, "unknown") {
-		return ""
-	}
-	return lang.FromLabel(label)
-}
-
-func parseHLSAttributes(raw string) map[string]string {
-	attrs := make(map[string]string)
-	var key, value strings.Builder
-	quoted, inValue := false, false
-	flush := func() {
-		if key.Len() > 0 {
-			attrs[strings.TrimSpace(key.String())] = strings.Trim(strings.TrimSpace(value.String()), "\"")
-		}
-		key.Reset()
-		value.Reset()
-		inValue = false
-	}
-	for _, char := range raw {
-		switch {
-		case char == '"':
-			quoted = !quoted
-		case char == '=' && !quoted && !inValue:
-			inValue = true
-		case char == ',' && !quoted:
-			flush()
-		default:
-			if inValue {
-				value.WriteRune(char)
-			} else {
-				key.WriteRune(char)
-			}
-		}
-	}
-	flush()
-	return attrs
 }

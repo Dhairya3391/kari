@@ -12,6 +12,7 @@ import (
 
 	"kari/internal/httpclient"
 	"kari/internal/provider"
+	"kari/internal/provider/kit"
 )
 
 func TestDiscoverManifestAudioAcrossSources(t *testing.T) {
@@ -84,87 +85,19 @@ func TestManifestAudioOverridesProviderLanguage(t *testing.T) {
 	}
 }
 
-func TestHLSEmptyOrNonMasterManifestHasNoAudioTracks(t *testing.T) {
-	for _, manifest := range []string{
-		"",
-		"#EXTM3U\n#EXTINF:4.0,\nsegment.ts\n",
-		"#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"English\",LANGUAGE=\"en\"\n",
-	} {
-		if got := hlsAudioTracks(manifest); len(got) != 0 {
-			t.Errorf("hlsAudioTracks(%q) = %v, want none", manifest, got)
-		}
-	}
-}
-
-func TestHLSAudioTracksPreferLanguageForGenericNames(t *testing.T) {
-	manifest := "#EXTM3U\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Audio\",LANGUAGE=\"hi\"\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Unknown\",LANGUAGE=\"und\"\n"
-	got := hlsAudioTracks(manifest)
-	if len(got) != 1 || got[0].Code != "hi" {
-		t.Fatalf("hlsAudioTracks() = %v, want one track with code hi", got)
-	}
-}
-
-func TestHLSAudioTracksTrustLanguageOverMisleadingName(t *testing.T) {
-	// A mislabeled NAME must not become the displayed or selected language.
-	manifest := "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"English\",LANGUAGE=\"hi\"\n"
-	got := hlsAudioTracks(manifest)
-	if len(got) != 1 || got[0].Code != "hi" {
-		t.Fatalf("hlsAudioTracks() = %v, want the LANGUAGE code hi, not the NAME English", got)
-	}
-}
-
-func TestHLSAudioTracksNormalizeRegionalCodes(t *testing.T) {
-	manifest := "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"English\",LANGUAGE=\"en-US\"\n"
-	got := hlsAudioTracks(manifest)
-	if len(got) != 1 || got[0].Code != "en" {
-		t.Fatalf("hlsAudioTracks() = %v, want the base code en", got)
-	}
-}
-
-func TestHLSAudioTracksDefaultRenditionComesFirst(t *testing.T) {
-	manifest := "#EXTM3U\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Hindi\",LANGUAGE=\"hi\"\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES\n"
-	got := hlsAudioTracks(manifest)
-	codes := make([]string, 0, len(got))
-	for _, track := range got {
-		codes = append(codes, track.Code)
-	}
-	if !slices.Equal(codes, []string{"en", "hi"}) {
-		t.Fatalf("hlsAudioTracks() codes = %v, want [en hi] with the default first", codes)
-	}
-}
-
-func TestAudioTrackRefsResolvesRelativeURIs(t *testing.T) {
-	tracks := []hlsAudioTrack{
-		{Code: "en", URI: "audio/en.m3u8", Default: true},
-		{Code: "es", URI: "https://cdn.example/audio/es.m3u8"},
+func TestAudioTrackRefsDropsURLlessRenditions(t *testing.T) {
+	tracks := []kit.HLSAudioRendition{
+		{URL: "https://cdn.example/lane/audio/en.m3u8", Code: "en", Default: true},
+		{URL: "https://cdn.example/audio/es.m3u8", Code: "es"},
 		{Code: "hi"}, // muxed into the video; no separate input to attach
 	}
-	got := audioTrackRefs("https://cdn.example/lane/master.m3u8?token=x", tracks)
+	got := audioTrackRefs(tracks)
 	want := []provider.AudioTrackRef{
 		{URL: "https://cdn.example/lane/audio/en.m3u8", Code: "en"},
 		{URL: "https://cdn.example/audio/es.m3u8", Code: "es"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("audioTrackRefs = %+v, want %+v", got, want)
-	}
-}
-
-func TestHLSAudioTracksKeepEveryPlayableRendition(t *testing.T) {
-	manifest := "#EXTM3U\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English\"\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English\",URI=\"en.m3u8\",DEFAULT=YES\n" +
-		"#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE=\"en\",NAME=\"English AD\",URI=\"en-ad.m3u8\"\n"
-	refs := audioTrackRefs("https://cdn.example/master.m3u8", hlsAudioTracks(manifest))
-	want := []provider.AudioTrackRef{
-		{URL: "https://cdn.example/en.m3u8", Code: "en"},
-		{URL: "https://cdn.example/en-ad.m3u8", Code: "en"},
-	}
-	if !slices.Equal(refs, want) {
-		t.Errorf("audioTrackRefs = %+v, want %+v", refs, want)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"kari/internal/config"
 	"kari/internal/httpclient"
 	"kari/internal/lang"
 	"kari/internal/provider"
@@ -303,14 +304,19 @@ func (c *Client) resolveWatchPage(ctx context.Context, watchURL string) ([]provi
 		// TV/movie without warmPayload means no direct sources.
 		return nil, provider.ErrNoSources
 	}
-	sources := c.sourcesFromWarmPayload(page.WarmPayload, watchURL)
+	sources := c.sourcesFromWarmPayload(ctx, page.WarmPayload, watchURL)
 	if len(sources) == 0 {
 		return nil, provider.ErrNoSources
 	}
 	return sources, nil
 }
 
-func (c *Client) sourcesFromWarmPayload(wp *warmPayload, watchURL string) []provider.MediaSource {
+type vegaMasterEntry struct {
+	src   provider.MediaSource
+	langs []string
+}
+
+func (c *Client) sourcesFromWarmPayload(ctx context.Context, wp *warmPayload, watchURL string) []provider.MediaSource {
 	defaultServerLabel := "Alpha"
 	if len(wp.Providers) > 0 {
 		p := wp.Providers[0]
@@ -322,7 +328,9 @@ func (c *Client) sourcesFromWarmPayload(wp *warmPayload, watchURL string) []prov
 	subs := c.normalizeWarmSubtitles(wp.SubtitleTracks, watchURL)
 	out := make([]provider.MediaSource, 0)
 	seen := map[string]struct{}{}
-	for gi, group := range wp.AudioLanguageGroups {
+	vegaMasters := map[string]*vegaMasterEntry{}
+	var vegaOrder []string
+	for _, group := range wp.AudioLanguageGroups {
 		groupLabel := firstNonEmpty(group.Label, group.Language, "Original")
 		langCode := lang.FromLabel(groupLabel)
 		if langCode == "" {
@@ -339,10 +347,10 @@ func (c *Client) sourcesFromWarmPayload(wp *warmPayload, watchURL string) []prov
 			if len(qualities) == 0 && strings.TrimSpace(srv.StreamURL) != "" {
 				qualities = []warmQuality{{Quality: "Auto", URL: srv.StreamURL}}
 			}
-			for qi, q := range qualities {
+			for _, q := range qualities {
 				rawURL := selectWarmURL(serverID, srv, q)
 				rawURL = strings.TrimSpace(rawURL)
-				if rawURL == "" || shouldSkipWarmURL(serverID, rawURL, srv.Bridge) {
+				if rawURL == "" || shouldSkipWarmURL(rawURL) {
 					continue
 				}
 				resolved := c.absURL(rawURL)
@@ -352,6 +360,34 @@ func (c *Client) sourcesFromWarmPayload(wp *warmPayload, watchURL string) []prov
 				quality := strings.TrimSpace(q.Quality)
 				if quality == "" || kit.IsAdaptiveQuality(quality) {
 					quality = "Auto"
+				}
+				if serverID == "play4u" {
+					entry := vegaMasters[resolved]
+					if entry == nil {
+						entry = &vegaMasterEntry{src: provider.MediaSource{
+							URL:       resolved,
+							Quality:   quality,
+							Resolver:  providerID,
+							Backend:   serverLabel,
+							Type:      provider.SourceTypeHLS,
+							Subtitles: append([]provider.SubtitleOption(nil), subs...),
+							Audio:     provider.AudioInfo{Track: provider.TrackUnknown},
+							SkipTimes: cloneSkipTimes(skipTimes),
+						}}
+						if q.Height > 0 {
+							entry.src.Height = q.Height
+						} else {
+							entry.src.Height = kit.QualityHeight(quality)
+						}
+						if q.Bandwidth > 0 {
+							entry.src.Bitrate = q.Bandwidth
+						}
+						c.applyVegaTransport(&entry.src)
+						vegaMasters[resolved] = entry
+						vegaOrder = append(vegaOrder, resolved)
+					}
+					entry.langs = appendUniqueString(entry.langs, langCode)
+					continue
 				}
 				qType := warmSourceType(srv.Format, resolved)
 				key := strings.ToLower(serverID) + "::" + strings.ToLower(groupLabel) + "::" + strings.ToLower(quality) + "::" + resolved
@@ -383,12 +419,19 @@ func (c *Client) sourcesFromWarmPayload(wp *warmPayload, watchURL string) []prov
 				if qType == "dash" {
 					src.ExtraArgs = []string{"--demuxer=lavf", "--demuxer-lavf-format=dash"}
 				}
-				// stable-ish ordering hint not needed; keep as-is.
-				_ = gi
-				_ = qi
 				out = append(out, src)
 			}
 		}
+	}
+	for _, masterURL := range vegaOrder {
+		entry := vegaMasters[masterURL]
+		src := entry.src
+		if len(entry.langs) > 0 {
+			src.Audio.Languages = append([]string(nil), entry.langs...)
+			src.PreferredAudio = entry.langs[0]
+			src.AudioLabel = lang.Names(entry.langs)
+		}
+		out = append(out, c.expandVegaMaster(ctx, src)...)
 	}
 	if len(out) == 0 && strings.TrimSpace(wp.StreamURL) != "" {
 		raw := strings.TrimSpace(wp.StreamURL)
@@ -475,17 +518,84 @@ func isHost(raw, prefix, suffix string) bool {
 	return strings.HasPrefix(host, prefix) && strings.HasSuffix(host, suffix)
 }
 
-func shouldSkipWarmURL(serverID, rawURL, bridge string) bool {
-	if serverID == "play4u" {
-		return true
+func (c *Client) vegaReferer() string {
+	return c.base + "/_v/r?c=play4u.org"
+}
+
+func (c *Client) applyVegaTransport(src *provider.MediaSource) {
+	src.Referer = c.vegaReferer()
+	src.UserAgent = config.DesktopUserAgent
+	src.SuppressOrigin = true
+	src.ExtraArgs = []string{
+		"--demuxer=lavf",
+		"--demuxer-lavf-format=hls",
+		"--demuxer-lavf-o=extension_picky=0",
 	}
-	if strings.EqualFold(strings.TrimSpace(bridge), "vega") {
-		return true
+}
+
+func (c *Client) expandVegaMaster(ctx context.Context, src provider.MediaSource) []provider.MediaSource {
+	variants, audio, err := kit.ParseHLSMaster(ctx, c.http, src.URL, map[string]string{
+		"Referer": src.Referer,
+	})
+	if err != nil {
+		var coded provider.StatusCodedError
+		if errors.As(err, &coded) && coded.StatusCode() == http.StatusForbidden {
+			return nil
+		}
+		return []provider.MediaSource{src}
 	}
-	if isObfuscatedBridgeURL(rawURL) {
-		return true
+	if len(variants) == 0 {
+		return []provider.MediaSource{src}
 	}
-	return false
+	audioTracks := make([]provider.AudioTrackRef, 0, len(audio))
+	audioCodes := make([]string, 0, len(audio))
+	for _, rendition := range audio {
+		if rendition.URL != "" {
+			audioTracks = append(audioTracks, provider.AudioTrackRef{URL: rendition.URL, Code: rendition.Code})
+		}
+		audioCodes = appendUniqueString(audioCodes, rendition.Code)
+	}
+	out := make([]provider.MediaSource, 0, len(variants))
+	for _, variant := range variants {
+		playable := src
+		playable.URL = variant.URL
+		playable.ManifestURL = src.URL
+		playable.Bitrate = variant.Bandwidth
+		if len(audioTracks) > 0 {
+			playable.AudioTracks = append([]provider.AudioTrackRef(nil), audioTracks...)
+		}
+		if len(audioCodes) > 0 {
+			playable.Audio.Languages = append([]string(nil), audioCodes...)
+			playable.PreferredAudio = audioCodes[0]
+			playable.AudioLabel = lang.Names(audioCodes)
+		}
+		height := kit.CredibleHeight(variant.Height, variant.Codecs)
+		if height > 0 {
+			playable.Height = height
+			playable.Quality = kit.QualityLabelFromHeight(height)
+		} else {
+			playable.Height = 0
+			playable.Quality = "Auto"
+		}
+		out = append(out, playable)
+	}
+	return out
+}
+
+func appendUniqueString(values []string, value string) []string {
+	if value == "" {
+		return values
+	}
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
+}
+
+func shouldSkipWarmURL(rawURL string) bool {
+	return isObfuscatedBridgeURL(rawURL)
 }
 
 func isObfuscatedBridgeURL(raw string) bool {
@@ -584,7 +694,11 @@ func (c *Client) normalizeWarmSubtitles(tracks []subtitleTrack, watchURL string)
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, provider.SubtitleOption{URL: resolved, Language: code, Default: t.Default})
+		referer := ""
+		if canonicalServerID(firstNonEmpty(t.Source, t.Provider)) == "play4u" {
+			referer = c.vegaReferer()
+		}
+		out = append(out, provider.SubtitleOption{URL: resolved, Language: code, Default: t.Default, Referer: referer})
 	}
 	// keep stable order; default first is nice but not required
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Default && !out[j].Default })
@@ -766,7 +880,7 @@ func (c *Client) fetchAnimeStreams(ctx context.Context, anilistID, episode int, 
 	// Try plain JSON first.
 	var plain animeStreamsResponse
 	if err := json.Unmarshal(trimmed, &plain); err == nil && (len(plain.Sources) > 0 || len(plain.Subtitles) > 0 || len(plain.SkipSegments) > 0) {
-		return c.buildAnimeSources(plain.Sources, plain.Subtitles, plain.SkipSegments, audio), nil
+		return c.buildAnimeSources(ctx, plain.Sources, plain.Subtitles, plain.SkipSegments, audio), nil
 	}
 	// NDJSON.
 	var allSources []animeSource
@@ -816,14 +930,14 @@ func (c *Client) fetchAnimeStreams(ctx context.Context, anilistID, episode int, 
 	if !parsedAny {
 		return nil, provider.ErrUpstreamChanged
 	}
-	sources := c.buildAnimeSources(allSources, allSubs, skipSegs, audio)
+	sources := c.buildAnimeSources(ctx, allSources, allSubs, skipSegs, audio)
 	if len(sources) == 0 {
 		return nil, provider.ErrNoSources
 	}
 	return sources, nil
 }
 
-func (c *Client) buildAnimeSources(items []animeSource, subs []animeSubtitle, skipSegs []skipSegment, audio string) []provider.MediaSource {
+func (c *Client) buildAnimeSources(ctx context.Context, items []animeSource, subs []animeSubtitle, skipSegs []skipSegment, audio string) []provider.MediaSource {
 	skipTimes := skipTimesFromSegments(skipSegs)
 	subOpts := c.normalizeAnimeSubtitles(subs)
 	out := make([]provider.MediaSource, 0, len(items))
@@ -833,12 +947,18 @@ func (c *Client) buildAnimeSources(items []animeSource, subs []animeSubtitle, sk
 		if !ok {
 			continue
 		}
-		key := strings.ToLower(src.Backend) + "|" + strings.ToLower(src.URL) + "|" + strings.ToLower(src.Quality)
-		if _, ok := seen[key]; ok {
-			continue
+		expanded := []provider.MediaSource{src}
+		if src.Backend == serverDisplayLabel("play4u", "") {
+			expanded = c.expandVegaMaster(ctx, src)
 		}
-		seen[key] = struct{}{}
-		out = append(out, src)
+		for _, candidate := range expanded {
+			key := strings.ToLower(candidate.Backend) + "|" + strings.ToLower(candidate.URL) + "|" + strings.ToLower(candidate.Quality)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, candidate)
+		}
 	}
 	return kit.DedupeSources(out)
 }
@@ -850,9 +970,6 @@ func (c *Client) normalizeAnimeSource(item animeSource, subs []provider.Subtitle
 	}
 	serverRaw := firstNonEmpty(item.Server, item.Provider.Name)
 	serverID := canonicalServerID(serverRaw)
-	if serverID == "play4u" {
-		return provider.MediaSource{}, false
-	}
 	resolved := c.absURL(rawURL)
 	if resolved == "" {
 		return provider.MediaSource{}, false
@@ -902,6 +1019,9 @@ func (c *Client) normalizeAnimeSource(item animeSource, subs []provider.Subtitle
 	} else if warmSourceType(item.Type, resolved) == provider.SourceTypeMP4 {
 		src.Type = provider.SourceTypeMP4
 	}
+	if serverID == "play4u" {
+		c.applyVegaTransport(&src)
+	}
 	src.Height = kit.QualityHeight(quality)
 	return src, true
 }
@@ -931,7 +1051,11 @@ func (c *Client) normalizeAnimeSubtitles(items []animeSubtitle) []provider.Subti
 			continue
 		}
 		seen[key] = struct{}{}
-		out = append(out, provider.SubtitleOption{URL: resolved, Language: code})
+		referer := ""
+		if canonicalServerID(item.Provider) == "play4u" {
+			referer = c.vegaReferer()
+		}
+		out = append(out, provider.SubtitleOption{URL: resolved, Language: code, Referer: referer})
 	}
 	return out
 }

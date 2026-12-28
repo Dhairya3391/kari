@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kari/internal/lang"
 	"kari/internal/logging"
 	"kari/internal/provider"
 )
@@ -312,11 +313,18 @@ func (d *YTDLPDownloader) Download(ctx context.Context, req DownloadRequest) err
 		}
 		seenSources[key] = struct{}{}
 
+		downloadSource := source
+		// A preserved manifest is the only URL that carries separate audio
+		// renditions; downloading the variant alone yields video-only files.
+		if manifestURL := strings.TrimSpace(source.ManifestURL); manifestURL != "" {
+			downloadSource.URL = manifestURL
+		}
+
 		ytdlpLog.Info("trying source",
 			"index", i+1, "total", len(req.Sources),
 			"resolver", source.Resolver, "quality", source.Quality,
-			"strategy", downloadStrategy(source))
-		err := d.downloadSource(ctx, req, source)
+			"strategy", downloadStrategy(downloadSource))
+		err := d.downloadSource(ctx, req, downloadSource)
 		if err == nil {
 			if req.Verify {
 				if req.Progress != nil {
@@ -537,6 +545,9 @@ func (d *YTDLPDownloader) downloadWithStrategy(
 		"--match-filters", "!is_live & duration >? 60",
 	}
 
+	if selector := formatSelector(source); selector != "" {
+		args = append(args, "-f", selector)
+	}
 	if ua := strings.TrimSpace(source.UserAgent); ua != "" {
 		args = append(args, "--user-agent", ua)
 	}
@@ -822,6 +833,33 @@ func isHLSSource(source provider.MediaSource) bool {
 		url = url[:pathEnd]
 	}
 	return strings.HasSuffix(url, ".m3u8")
+}
+
+// formatSelector returns the yt-dlp format selector for manifest-backed
+// sources, or "" when the source has no separate manifest to select from.
+func formatSelector(source provider.MediaSource) string {
+	if strings.TrimSpace(source.ManifestURL) == "" {
+		return ""
+	}
+	height := 0
+	if source.Height > 0 {
+		height = source.Height
+	}
+	language := lang.Normalize(source.PreferredAudio)
+	video := "bestvideo"
+	if height > 0 {
+		video = fmt.Sprintf("bestvideo[height<=%d]", height)
+	}
+	switch {
+	case height > 0 && language != "":
+		return fmt.Sprintf("%s+bestaudio[language=%s]/%s+bestaudio/best[height<=%d]/best", video, language, video, height)
+	case height > 0:
+		return fmt.Sprintf("%s+bestaudio/best[height<=%d]/best", video, height)
+	case language != "":
+		return fmt.Sprintf("%s+bestaudio[language=%s]/%s+bestaudio/best", video, language, video)
+	default:
+		return "bestvideo+bestaudio/best"
+	}
 }
 
 func downloadStrategy(source provider.MediaSource) string {

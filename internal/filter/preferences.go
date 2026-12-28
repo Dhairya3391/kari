@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"kari/internal/lang"
 	"kari/internal/provider"
 	"kari/internal/provider/kit"
 )
@@ -140,4 +141,26 @@ func OriginalAudioLanguage(src provider.MediaSource) string {
 		return src.Audio.Languages[0]
 	}
 	return originalAnimeLanguage
+}
+
+// PreferredAudioFor returns the first enabled language the source actually
+// offers as an audio rendition, or "" when none of the enabled codes match.
+func PreferredAudioFor(src provider.MediaSource, enabled []string) string {
+	if len(enabled) == 0 {
+		return ""
+	}
+	offered := make(map[string]struct{}, len(src.Audio.Languages)+len(src.AudioTracks))
+	for _, code := range src.Audio.Languages {
+		offered[lang.Normalize(code)] = struct{}{}
+	}
+	for _, track := range src.AudioTracks {
+		offered[lang.Normalize(track.Code)] = struct{}{}
+	}
+	for _, code := range enabled {
+		canonical := lang.Normalize(code)
+		if _, ok := offered[canonical]; ok {
+			return canonical
+		}
+	}
+	return ""
 }

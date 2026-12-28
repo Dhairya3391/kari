@@ -271,6 +271,35 @@ func TestBuildIINAArgsUsesSubFilesOption(t *testing.T) {
 	}
 }
 
+func TestBuildIINAArgsUsesAudioFilesListOption(t *testing.T) {
+	source := provider.MediaSource{
+		URL: "https://example.com/index-v1-a1.m3u8",
+		AudioTracks: []provider.AudioTrackRef{
+			{URL: "https://example.com/index-a2.m3u8", Code: "es"},
+			{URL: "   ", Code: "fr"},
+			{URL: "https://example.com/index-a3.m3u8", Code: "de"},
+		},
+	}
+
+	args := buildIINAArgs(source, model.ResolvedMedia{}, "/tmp/iina.sock", nil)
+	want := "--audio-files=https://example.com/index-a2.m3u8,https://example.com/index-a3.m3u8"
+	matching := 0
+	for _, a := range args {
+		if strings.HasPrefix(a, "--audio-files=") {
+			matching++
+			if a != want {
+				t.Errorf("audio files arg = %q, want %q", a, want)
+			}
+		}
+		if strings.HasPrefix(a, "--audio-file=") || strings.HasPrefix(a, "--audio-files-append=") {
+			t.Errorf("IINA args contain option IINA ignores via libmpv: %q (full args: %v)", a, args)
+		}
+	}
+	if matching != 1 {
+		t.Errorf("IINA args have %d --audio-files= args, want exactly 1: %v", matching, args)
+	}
+}
+
 func TestBuildIINAArgsIncludesSkipArgs(t *testing.T) {
 	source := provider.MediaSource{URL: "https://example.com/stream.m3u8"}
 	media := model.ResolvedMedia{SeriesTitle: "Frieren"}

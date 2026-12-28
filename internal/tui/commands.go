@@ -298,27 +298,18 @@ func (m *modelImpl) playCmdWithStartTime(opID int, startTime float64) tea.Cmd {
 	resolved := *m.resolved
 	resolved.StartTime = startTime
 	resolved.SubtitleLanguage = m.subtitleLanguage
-	modePrefs := m.modePreferences(m.appMode)
-	audioPref := modePrefs.Audio
-	checked := checkedAudioLanguages(m.availableLanguages(), audioPref)
+	checked, disabled, useOriginal := m.audioPreferenceState()
 	resolved.AudioLanguages = checked
-	resolved.DisabledAudioLanguages = disabledAudioCodes(audioPref)
+	resolved.DisabledAudioLanguages = disabled
 	// Sub mode starts on the original audio regardless of the language list;
 	// dub, dual and every other mode still use the user's top preference.
-	useOriginal := modePrefs.Track != provider.TrackDual && filter.UsesOriginalAudio(m.appMode, m.audioMode)
 	if useOriginal {
 		resolved.AudioLanguages = nil
 		resolved.DisabledAudioLanguages = nil
 	}
 	// Every advertised rendition stays attached so the user can switch tracks
 	// in the player; the preference only decides which one starts playing.
-	for i := range sources {
-		if useOriginal {
-			sources[i].PreferredAudio = filter.OriginalAudioLanguage(sources[i])
-		} else if code := preferredAudioFor(sources[i], checked); code != "" {
-			sources[i].PreferredAudio = code
-		}
-	}
+	applyPreferredAudio(sources, checked, useOriginal)
 	// The launch subtitle is already loaded; seed the set so a later resolve
 	// snapshot cannot hot-add the same cached track a second time.
 	m.newSubtitleAddContext()
@@ -345,6 +336,37 @@ func (m *modelImpl) playCmdWithStartTime(opID int, startTime float64) tea.Cmd {
 		result, err := m.players.PlayWithSources(sources, resolved, playerName)
 		return playDoneMsg{opID: opID, provider: providerName, result: result, err: err}
 	}
+}
+
+// audioPreferenceState returns the audio-language policy for the active mode:
+// checked languages in picker order, disabled codes, and whether anime sub
+// mode forces the source's original audio.
+func (m *modelImpl) audioPreferenceState() (checked, disabled []string, useOriginal bool) {
+	modePrefs := m.modePreferences(m.appMode)
+	checked = checkedAudioLanguages(m.availableLanguages(), modePrefs.Audio)
+	disabled = disabledAudioCodes(modePrefs.Audio)
+	useOriginal = modePrefs.Track != provider.TrackDual && filter.UsesOriginalAudio(m.appMode, m.audioMode)
+	return checked, disabled, useOriginal
+}
+
+// applyPreferredAudio sets each source's PreferredAudio from the checked
+// languages, or the source's original language for anime sub mode.
+func applyPreferredAudio(sources []provider.MediaSource, checked []string, useOriginal bool) {
+	for i := range sources {
+		if useOriginal {
+			sources[i].PreferredAudio = filter.OriginalAudioLanguage(sources[i])
+		} else if code := preferredAudioFor(sources[i], checked); code != "" {
+			sources[i].PreferredAudio = code
+		}
+	}
+}
+
+// withDownloadAudio returns a copy of resolved whose sources carry the
+// selected PreferredAudio, leaving the caller's Playback slice untouched.
+func withDownloadAudio(resolved model.ResolvedMedia, checked []string, useOriginal bool) model.ResolvedMedia {
+	resolved.Playback = append([]provider.MediaSource(nil), resolved.Playback...)
+	applyPreferredAudio(resolved.Playback, checked, useOriginal)
+	return resolved
 }
 
 // checkedAudioLanguages returns every language shown as checked in the picker,
@@ -386,22 +408,7 @@ func disabledAudioCodes(pref filter.LanguagePreference) []string {
 // offers, so the player starts on the user's top preference instead of the
 // manifest's first rendition. Empty means none of the preferences are present.
 func preferredAudioFor(src provider.MediaSource, enabled []string) string {
-	if len(enabled) == 0 {
-		return ""
-	}
-	offered := make(map[string]struct{}, len(src.Audio.Languages)+len(src.AudioTracks))
-	for _, code := range src.Audio.Languages {
-		offered[lang.Normalize(code)] = struct{}{}
-	}
-	for _, track := range src.AudioTracks {
-		offered[lang.Normalize(track.Code)] = struct{}{}
-	}
-	for _, code := range enabled {
-		if _, ok := offered[lang.Normalize(code)]; ok {
-			return code
-		}
-	}
-	return ""
+	return filter.PreferredAudioFor(src, enabled)
 }
 
 func (m *modelImpl) loadStartupAddonCmd(manifestURL string) tea.Cmd {
@@ -419,6 +426,8 @@ func (m *modelImpl) loadStartupAddonCmd(manifestURL string) tea.Cmd {
 }
 
 func (m *modelImpl) downloadCmd(opID int, resolved model.ResolvedMedia) tea.Cmd {
+	checked, _, useOriginal := m.audioPreferenceState()
+	resolved = withDownloadAudio(resolved, checked, useOriginal)
 	if len(resolved.Subtitles) == 0 && len(m.rawSubtitles) > 0 {
 		resolved.Subtitles = append([]model.SubtitleTrack{}, m.rawSubtitles...)
 	}
@@ -476,6 +485,7 @@ func preferredProviderSources(sources []provider.MediaSource, preferred string) 
 }
 
 func (m *modelImpl) resumePendingDownloadCmd(opID int, job service.DownloadJob) tea.Cmd {
+	checked, _, useOriginal := m.audioPreferenceState()
 	return func() tea.Msg {
 		ctx, cancel := context.WithCancel(m.appCtx)
 		meta := model.ResolvedMedia{
@@ -516,6 +526,7 @@ func (m *modelImpl) resumePendingDownloadCmd(opID int, job service.DownloadJob) 
 			resolved, err := m.mediaService.Resolve(ctx, job.Mode, job.Series, job.Episode, nil, service.ResolveOptions{})
 			if err == nil {
 				resolved.Playback = preferredProviderSources(resolved.Playback, m.preferredProviderForMode(job.Mode))
+				resolved = withDownloadAudio(resolved, checked, useOriginal)
 				err = m.downloadService.Download(ctx, resolved, func(dp downloader.DownloadProgress) {
 					select {
 					case m.downloadChan <- downloadProgressMsg{opID: opID, progress: dp.Percent, totalSize: dp.TotalSize, speed: dp.Speed, downloaded: dp.Downloaded, eta: dp.ETA}:

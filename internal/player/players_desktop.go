@@ -290,9 +290,26 @@ func buildIINAArgs(source provider.MediaSource, media model.ResolvedMedia, socke
 	args = appendTitleArgs(args, media.DisplayTitle())
 	args = appendIINASubtitleArgs(args, media.SubtitlePath(), media.SubtitleLanguage)
 	args = appendAudioLangArgs(args, audioLanguagesFor(source, media), media.DisabledAudioLanguages)
-	args = appendAudioTrackArgs(args, source)
+	args = appendIINAAudioTrackArgs(args, source)
 	args = append(args, aniskipArgs...)
 	return append(args, iinaExtraArgs(source.ExtraArgs, media.SubtitlePath())...)
+}
+
+// appendIINAAudioTrackArgs loads every manifest audio rendition via mpv's
+// canonical list option: iina-cli passes args after "--" straight to libmpv,
+// which never resolves the repeated --audio-file CLI alias (iina/iina#1991).
+// Repeated --audio-files-append is likewise unreliable after "--".
+func appendIINAAudioTrackArgs(args []string, source provider.MediaSource) []string {
+	tracks := make([]string, 0, len(source.AudioTracks))
+	for _, track := range source.AudioTracks {
+		if address := strings.TrimSpace(track.URL); address != "" {
+			tracks = append(tracks, address)
+		}
+	}
+	if len(tracks) == 0 {
+		return args
+	}
+	return append(args, "--audio-files="+strings.Join(tracks, ","))
 }
 
 // appendIINASubtitleArgs side-loads subtitle inputs using mpv's canonical

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"kari/internal/config"
+	"kari/internal/lang"
 	"kari/internal/provider"
 )
 
@@ -178,15 +179,24 @@ type HLSVariant struct {
 	Codecs string
 }
 
-// ParseHLSVariants expands an HLS master playlist into its renditions in
-// manifest order, resolving relative rendition URIs against the master URL. A
-// media playlist yields no variants and no error, so callers can treat every
-// playlist uniformly. Fetch failures and non-200 responses return an error,
-// letting callers keep the master URL as the only playable row.
-func ParseHLSVariants(ctx context.Context, hc *http.Client, masterURL string, headers map[string]string) ([]HLSVariant, error) {
+// HLSAudioRendition is one separately declared audio track in an HLS master.
+type HLSAudioRendition struct {
+	// URL is the absolute rendition playlist address.
+	URL string
+	// Code is the canonical language code, empty when the master names none.
+	Code string
+	// Default reports whether the master marks this rendition DEFAULT=YES.
+	Default bool
+}
+
+// ParseHLSMaster fetches a master playlist once and returns both its video
+// variants and its separately declared audio renditions. Variants stay in
+// manifest order; audio renditions put the default first and dedupe identical
+// language/URL pairs. A media playlist yields none of either without error.
+func ParseHLSMaster(ctx context.Context, hc *http.Client, masterURL string, headers map[string]string) ([]HLSVariant, []HLSAudioRendition, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, masterURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("parse hls variants: %w", err)
+		return nil, nil, fmt.Errorf("parse hls variants: %w", err)
 	}
 	req.Header.Set("User-Agent", config.DesktopUserAgent)
 	req.Header.Set("Accept", "*/*")
@@ -198,18 +208,138 @@ func ParseHLSVariants(ctx context.Context, hc *http.Client, masterURL string, he
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch hls master: %w", err)
+		return nil, nil, fmt.Errorf("fetch hls master: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &provider.HTTPError{Code: resp.StatusCode, URL: masterURL}
+		return nil, nil, &provider.HTTPError{Code: resp.StatusCode, URL: masterURL}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, hlsFingerprintBytes))
 	if err != nil {
-		return nil, fmt.Errorf("read hls master: %w", err)
+		return nil, nil, fmt.Errorf("read hls master: %w", err)
 	}
-	return hlsVariantsFromText(masterURL, string(body)), nil
+	text := string(body)
+	return hlsVariantsFromText(masterURL, text), ParseHLSAudioRenditions(masterURL, text), nil
+}
+
+// ParseHLSVariants expands an HLS master playlist into its renditions in
+// manifest order, resolving relative rendition URIs against the master URL. A
+// media playlist yields no variants and no error, so callers can treat every
+// playlist uniformly. Fetch failures and non-200 responses return an error,
+// letting callers keep the master URL as the only playable row.
+func ParseHLSVariants(ctx context.Context, hc *http.Client, masterURL string, headers map[string]string) ([]HLSVariant, error) {
+	variants, _, err := ParseHLSMaster(ctx, hc, masterURL, headers)
+	return variants, err
+}
+
+// ParseHLSAudioRenditions parses EXT-X-MEDIA audio declarations from a master
+// playlist and resolves their URIs against masterURL. The default rendition
+// comes first and duplicate declarations are collapsed. Muxed declarations
+// carry no URI; they stay with an empty URL so callers can still discover the
+// available languages, while inputs that need a separate stream skip them.
+func ParseHLSAudioRenditions(masterURL, text string) []HLSAudioRendition {
+	if !strings.Contains(text, "#EXTM3U") {
+		return nil
+	}
+	base, err := url.Parse(masterURL)
+	if err != nil {
+		return nil
+	}
+	var tracks []HLSAudioRendition
+	seen := make(map[string]int)
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	scanner.Buffer(make([]byte, 1024), 64<<10)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "#EXT-X-MEDIA:") {
+			continue
+		}
+		attrs := parseHLSAttributes(strings.TrimPrefix(line, "#EXT-X-MEDIA:"))
+		if !strings.EqualFold(strings.TrimSpace(attrs["TYPE"]), "AUDIO") {
+			continue
+		}
+		code := hlsAudioLanguageCode(attrs["LANGUAGE"], attrs["NAME"])
+		if code == "" {
+			continue
+		}
+		resolved := ""
+		if rawURL := strings.TrimSpace(attrs["URI"]); rawURL != "" {
+			ref, err := url.Parse(rawURL)
+			if err != nil {
+				continue
+			}
+			resolved = base.ResolveReference(ref).String()
+		}
+		isDefault := strings.EqualFold(strings.TrimSpace(attrs["DEFAULT"]), "YES")
+		key := code + "\x00" + resolved
+		if index, ok := seen[key]; ok {
+			if isDefault {
+				tracks[index].Default = true
+			}
+			continue
+		}
+		seen[key] = len(tracks)
+		tracks = append(tracks, HLSAudioRendition{URL: resolved, Code: code, Default: isDefault})
+	}
+	ordered := make([]HLSAudioRendition, 0, len(tracks))
+	for _, track := range tracks {
+		if track.Default {
+			ordered = append(ordered, track)
+		}
+	}
+	for _, track := range tracks {
+		if !track.Default {
+			ordered = append(ordered, track)
+		}
+	}
+	return ordered
+}
+
+func hlsAudioLanguageCode(language, name string) string {
+	if code := lang.Normalize(language); code != "" && !strings.EqualFold(code, "und") {
+		if base, _, regional := strings.Cut(code, "-"); regional && lang.Name(base) != strings.ToUpper(base) {
+			return base
+		}
+		return code
+	}
+	label := strings.TrimSpace(name)
+	if label == "" || strings.EqualFold(label, "audio") || strings.EqualFold(label, "unknown") {
+		return ""
+	}
+	return lang.FromLabel(label)
+}
+
+func parseHLSAttributes(raw string) map[string]string {
+	attrs := make(map[string]string)
+	var key, value strings.Builder
+	quoted, inValue := false, false
+	flush := func() {
+		if key.Len() > 0 {
+			attrs[strings.TrimSpace(key.String())] = strings.Trim(strings.TrimSpace(value.String()), "\"")
+		}
+		key.Reset()
+		value.Reset()
+		inValue = false
+	}
+	for _, char := range raw {
+		switch {
+		case char == '"':
+			quoted = !quoted
+		case char == '=' && !quoted && !inValue:
+			inValue = true
+		case char == ',' && !quoted:
+			flush()
+		default:
+			if inValue {
+				value.WriteRune(char)
+			} else {
+				key.WriteRune(char)
+			}
+		}
+	}
+	flush()
+	return attrs
 }
 
 // hlsVariantsFromText parses a bounded master playlist prefix into renditions.
