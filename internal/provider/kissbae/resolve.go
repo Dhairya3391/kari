@@ -852,8 +852,8 @@ func decryptVidly(payload string) ([]byte, error) {
 	key := []byte("vY7#qL2!mZ9@wK4$")
 
 	var state [4]uint32
-	for n := 0; n < 4; n++ {
-		s := 0x811c9dc5 ^ uint32(0x9e3779b9*n)
+	for n := uint32(0); n < 4; n++ {
+		s := uint32(0x811c9dc5) ^ (uint32(0x9e3779b9) * n)
 		for i := 0; i < len(key); i++ {
 			s = (s ^ uint32(key[i])) * 0x1000193
 		}
